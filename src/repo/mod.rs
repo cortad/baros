@@ -171,7 +171,8 @@ impl Repo {
     }
 
     /// Who is writing: `BAROS_AUTHOR_NAME` and `BAROS_AUTHOR_EMAIL`, then this repository's
-    /// `user.name` and `user.email`, then git's, so most people never configure anything.
+    /// `user.name` and `user.email`, then git's, then the login name with no email, so nobody
+    /// has to configure anything before a first commit.
     pub fn signature(&self) -> Result<Signature> {
         let config = self.config()?;
         let env = std::env::var("BAROS_AUTHOR_NAME").ok().map(|name| {
@@ -190,9 +191,17 @@ impl Repo {
         };
         let git =
             || git_config("user.name").map(|n| (n, git_config("user.email").unwrap_or_default()));
+        let login = || {
+            ["USER", "LOGNAME"]
+                .into_iter()
+                .filter_map(|key| std::env::var(key).ok())
+                .find(|name| !name.is_empty())
+                .map(|name| (name, String::new()))
+        };
         let (name, email) = env
             .or_else(own)
             .or_else(git)
+            .or_else(login)
             .filter(|(name, _)| !name.is_empty())
             .context("set your name with `baros config user.name \"Your Name\"`")?;
         if [&name, &email]

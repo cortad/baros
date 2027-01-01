@@ -386,3 +386,26 @@ fn log_follows_one_model_through_the_history() {
     );
     assert!(messages(&["log", "--oneline", "--", "missing.bin"]).is_empty());
 }
+
+#[test]
+fn a_first_commit_needs_no_configured_name() {
+    let r = repo();
+    let commit_as = |file: &str, user: &str, logname: &str| {
+        fs::write(r.root.join(file), file).unwrap();
+        ok(&r.root, &["add", file]);
+        let out = command(&r.root, &["commit", "-m", file])
+            .env_remove("BAROS_AUTHOR_NAME")
+            .env_remove("BAROS_AUTHOR_EMAIL")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("USER", user)
+            .env("LOGNAME", logname)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    commit_as("a.txt", "ana", "root");
+    assert!(ok(&r.root, &["show"]).contains("\nAuthor: ana\n"));
+    commit_as("b.txt", "", "bo");
+    assert!(ok(&r.root, &["show"]).contains("\nAuthor: bo\n"));
+}

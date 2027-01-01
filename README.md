@@ -66,8 +66,8 @@ baros commit -m "Add training script and dataset"
 ```
 
 baros records the author of each commit as `user.name` and `user.email` from
-`baros config`, or from git's configuration if those are not set. The author
-is not verified. On a machine without either, set them once in each
+`baros config`, or from git's configuration if those are not set, or else your
+login name. The author is not verified. To choose them, set them once in each
 repository after `baros init`. See [Author information](#author-information).
 
 ```sh
@@ -224,7 +224,8 @@ it points to.
 
 baros reads your name and email address from `BAROS_AUTHOR_NAME` and
 `BAROS_AUTHOR_EMAIL`, falling back to `user.name` and `user.email` in the
-repository's configuration, then to your `git` configuration.
+repository's configuration, then to your `git` configuration, and then to
+your login name with no email address.
 
 The email address always comes from the same place as the name, so
 `BAROS_AUTHOR_EMAIL` is read only when `BAROS_AUTHOR_NAME` is set.
