@@ -329,6 +329,13 @@ pub fn write_file(repo: &Repo, content: &FileRef, exec: bool, path: &str) -> Res
             let mode = file.metadata()?.permissions().mode();
             file.set_permissions(Permissions::from_mode(mode | (mode & 0o444) >> 2))?;
         }
+        // ext4 writes out a file renamed over another before its next journal commit, which
+        // the durable index write after a checkout waits on. The store keeps the old version.
+        if let Err(e) = fs::remove_file(&dest)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e).with_context(|| format!("cannot remove {path}"));
+        }
         fs::rename(&tmp, &dest)?;
         Ok(())
     })();
