@@ -1,11 +1,15 @@
 mod dir;
 mod fetch;
+mod fill;
 mod graph;
 mod push;
 mod s3;
+mod withheld;
 
-pub use fetch::{Fetched, clone, fetch, fill, merge_fetched};
+pub use fetch::{Fetched, clone, fetch, merge_fetched};
+pub use fill::{fill, fill_lists};
 pub use push::push;
+pub use withheld::refuse_delete;
 
 use std::path::Path;
 

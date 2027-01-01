@@ -87,9 +87,11 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
         Command::Merge { rev, prefer } => branches::merge(&open()?, &rev, prefer)?,
         Command::Worktree { action } => worktrees::worktree(&open()?, &cwd, action)?,
         Command::Remote { action } => remotes::remote(&open()?, &cwd, action)?,
-        Command::Push { remote, branch } => {
-            remotes::push(&open()?, remote.as_deref(), branch.as_deref())?
-        }
+        Command::Push {
+            remote,
+            branch,
+            with_edits,
+        } => remotes::push(&open()?, remote.as_deref(), branch.as_deref(), &with_edits)?,
         Command::Fetch { remote } => remotes::fetch(&open()?, remote.as_deref())?,
         Command::Pull { remote, prefer } => remotes::pull(&open()?, remote.as_deref(), prefer)?,
         Command::Clone { url, path } => remotes::clone(&cwd, &url, path.as_deref())?,
