@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use super::{MAX_DECODES, Store};
+use super::{MAX_DECODES, Store, spans};
 use crate::delta::{self, Base};
 use crate::id::Id;
 use crate::object::{FileRef, Kind};
@@ -39,9 +39,9 @@ impl Store {
 }
 
 impl Previous<'_> {
-    /// The delta of `chunk`, which starts at `at` in the new version, if it is clearly smaller
-    /// than the chunk and reading it back stays within [`MAX_DECODES`].
-    pub fn encode(&mut self, chunk: &[u8], at: u64) -> Result<Option<Vec<u8>>> {
+    /// The delta of `chunk`, which starts at `at` in the new version, and the bytes it was made
+    /// against, if reading it back stays within [`MAX_DECODES`].
+    pub fn encode(&mut self, chunk: &[u8], at: u64) -> Result<Option<(Vec<u8>, Vec<u8>)>> {
         let len = (chunk.len() as u64).min(self.file.size.saturating_sub(at)) as usize;
         if len == 0 {
             return Ok(None);
@@ -57,29 +57,18 @@ impl Previous<'_> {
             len,
         };
         let frame = delta::encode(chunk, &base, &bytes)?;
-        Ok((frame.len() <= chunk.len() / 8 * 7).then_some(frame))
+        Ok(Some((frame, bytes)))
     }
 
     /// `len` bytes at `at` in the previous version, charging `budget` the decodes that reading
     /// them without this cache would take. `None` when they cannot be read within it.
     fn range(&mut self, at: u64, len: usize, budget: &mut u32) -> Option<Vec<u8>> {
-        let end = at + len as u64;
         let mut out = Vec::with_capacity(len);
-        let wanted: Vec<(Id, u64, u64)> = self
-            .pieces
-            .iter()
-            .filter(|&&(_, start, n)| start < end && start + n > at)
-            .copied()
-            .collect();
-        for (id, start, n) in wanted {
+        let wanted: Vec<_> = spans(&self.pieces, at, len).collect();
+        for (id, span) in wanted {
             let (bytes, cost) = self.chunk(&id)?;
             *budget = budget.checked_sub(cost)?;
-            if bytes.len() as u64 != n {
-                return None;
-            }
-            let from = at.saturating_sub(start) as usize;
-            let to = (end - start).min(n) as usize;
-            out.extend_from_slice(&bytes[from..to]);
+            out.extend_from_slice(bytes.get(span)?);
         }
         (out.len() == len).then_some(out)
     }
