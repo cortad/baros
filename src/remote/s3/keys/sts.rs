@@ -86,8 +86,8 @@ impl WebIdentity {
 
 #[cfg(test)]
 mod tests {
-    use super::super::agent;
     use super::super::test_server::serve;
+    use super::super::{agent, refusal};
     use super::*;
 
     #[test]
@@ -131,7 +131,7 @@ mod tests {
             session: "baros-1".into(),
             endpoint: server.url,
         };
-        let error = format!("{:#}", web.fetch(&agent()).unwrap_err());
+        let error = refusal(web.fetch(&agent()));
         assert!(error.contains("AccessDenied"), "{error}");
     }
 }

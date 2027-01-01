@@ -113,8 +113,8 @@ fn cached_token(cache: &Path, key: &str) -> Result<String> {
     let Ok(text) = fs::read_to_string(&path) else {
         bail!("no SSO login is cached for this profile; {login}");
     };
-    let cached: Value = serde_json::from_str(&text)
-        .with_context(|| format!("{} is not JSON", path.display()))?;
+    let cached: Value =
+        serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
     let expires = cached
         .get("expiresAt")
         .and_then(Value::as_str)
@@ -131,8 +131,8 @@ fn cached_token(cache: &Path, key: &str) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::agent;
     use super::super::test_server::serve;
+    use super::super::{agent, refusal};
     use super::*;
 
     const KEYS: &str = r#"{"roleCredentials": {"accessKeyId": "ASIAEXAMPLE", "secretAccessKey": "s3cr3t", "sessionToken": "t0ken", "expiration": 4102444800000}}"#;
@@ -176,10 +176,10 @@ mod tests {
     #[test]
     fn an_expired_or_missing_login_says_to_log_in() {
         let expired = cache_with("research", "2020-01-01T00:00:00Z");
-        let error = sso(String::new()).fetch_with(expired.path(), &agent());
-        assert!(format!("{:#}", error.unwrap_err()).contains("aws sso login"));
+        let error = refusal(sso(String::new()).fetch_with(expired.path(), &agent()));
+        assert!(error.contains("has expired; run `aws sso login"), "{error}");
         let other = cache_with("another-session", "2100-01-01T00:00:00Z");
-        let error = sso(String::new()).fetch_with(other.path(), &agent());
-        assert!(format!("{:#}", error.unwrap_err()).contains("aws sso login"));
+        let error = refusal(sso(String::new()).fetch_with(other.path(), &agent()));
+        assert!(error.contains("no SSO login is cached"), "{error}");
     }
 }

@@ -52,10 +52,9 @@ impl Bucket {
         );
         let key = [date.as_str(), self.region.as_str(), "s3", "aws4_request"]
             .iter()
-            .fold(
-                format!("AWS4{}", keys.secret).into_bytes(),
-                |key, part| hmac(&key, part.as_bytes()),
-            );
+            .fold(format!("AWS4{}", keys.secret).into_bytes(), |key, part| {
+                hmac(&key, part.as_bytes())
+            });
         let authorization = format!(
             "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={names}, Signature={}",
             keys.access,
