@@ -6,7 +6,9 @@ use crate::redact::redact;
 fn any_argument_terminates() {
     let alphabet: Vec<char> = "a k e y t o n - = : ' \" \\ \t/@?&".chars().collect();
     let mut state: u64 = 0x2545_f491_4f6c_dd1d;
-    for _ in 0..5000 {
+    // Miri runs a few thousand times slower; a sample of the rounds still goes through every path.
+    let rounds = if cfg!(miri) { 50 } else { 5000 };
+    for _ in 0..rounds {
         let mut arg = String::new();
         state ^= state << 13;
         state ^= state >> 7;
@@ -75,9 +77,15 @@ fn no_credential_shape_leaks_into_the_record_or_the_notice() {
         "--lr 1 ",
         "$(date) ",
     ];
+    // Under Miri each shape is tried with one prefix, the empty one, instead of all ten.
+    let prefixes = if cfg!(miri) {
+        &prefixes[..1]
+    } else {
+        &prefixes[..]
+    };
     let mut leaks = Vec::new();
     for shape in &shapes {
-        for prefix in prefixes {
+        for &prefix in prefixes {
             let line = format!("curl {prefix}{shape} --lr 3e-4");
             let mut forms = vec![
                 vec!["sh".to_owned(), "-c".to_owned(), line.clone()],
