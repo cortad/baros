@@ -201,3 +201,44 @@ fn a_reader_that_stops_early_does_not_cost_the_record() {
     assert_eq!(runs.lines().count(), 1, "{runs}");
     assert_eq!(fs::read_dir(r.root.join(".baros/runs")).unwrap().count(), 0);
 }
+
+#[test]
+fn runs_rank_by_a_metric() {
+    let r = repo();
+    fs::write(
+        r.root.join("train.sh"),
+        "echo \"acc $2\" >> \"$BAROS_METRICS\"\n[ -z \"$1\" ] || baros metric loss \"$1\"\n",
+    )
+    .unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Script"]);
+    for (message, loss) in [
+        ("first", "0.5"),
+        ("second", "0.2"),
+        ("third", "0.9"),
+        ("fourth", ""),
+    ] {
+        ok(
+            &r.root,
+            &["run", "-m", message, "--", "sh", "train.sh", loss, "0.7"],
+        );
+    }
+    let order = |args: &[&str]| -> Vec<String> {
+        ok(&r.root, args)
+            .lines()
+            .map(|l| l.split_whitespace().last().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        order(&["runs", "--sort", "loss"]),
+        ["second", "first", "third", "fourth"]
+    );
+    assert_eq!(
+        order(&["runs", "--sort=-loss"]),
+        ["third", "first", "second", "fourth"]
+    );
+    assert_eq!(order(&["runs", "--sort", "-loss", "-n", "1"]), ["third"]);
+    assert!(ok(&r.root, &["runs", "--sort", "loss", "-n", "1"]).contains("loss 0.2  acc 0.7"));
+    let typo = fails(&r.root, &["runs", "--sort", "lost"]);
+    assert!(typo.contains("no run here reported lost"), "{typo}");
+}

@@ -336,6 +336,15 @@ baros runs
 baros runs main
 ```
 
+To rank runs by a metric, pass `--sort` with its name. The smallest value
+comes first, or the largest if the name starts with `-`. Runs that didn't
+report the metric come last.
+
+```sh
+baros runs --sort loss -n 5
+baros runs --sort=-eval/accuracy
+```
+
 Use the run IDs from the listing to inspect a run or compare several
 of them side by side.
 
@@ -372,6 +381,14 @@ Otherwise, baros restores the files as they were when the run started,
 including any uncommitted edits. `HEAD` is detached at the commit the
 run started from, and the edits appear in `baros status` as changes to
 be committed.
+
+To bring a run into the current branch, merge it. `baros merge <run>`
+merges the commit that holds its outputs, or the version it ran on if it
+kept none.
+
+```console
+$ baros merge <run>
+```
 
 To delete one or more runs from the current repository, use `-d`.
 

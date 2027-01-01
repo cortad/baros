@@ -152,9 +152,13 @@ pub enum Command {
         /// Show at most this many runs
         #[arg(short = 'n', long, value_name = "count", default_value_t = 20)]
         max_count: usize,
+        /// Rank the runs by a metric, smallest first, or largest first with a leading -, as
+        /// in --sort=-accuracy; runs that did not report it come last
+        #[arg(long, value_name = "metric", allow_hyphen_values = true)]
+        sort: Option<String>,
         /// Delete these runs from this repository; a copy already pushed stays on the remote,
         /// and the next fetch brings it back
-        #[arg(short, long, value_name = "run", num_args = 1.., conflicts_with = "rev")]
+        #[arg(short, long, value_name = "run", num_args = 1.., conflicts_with_all = ["rev", "sort"])]
         delete: Vec<String>,
     },
     /// Compare runs or versions side by side: parameters, metrics and files

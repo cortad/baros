@@ -72,8 +72,15 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
         Command::Runs {
             rev,
             max_count,
+            sort,
             delete,
-        } => experiments::runs(&open()?, rev.as_deref(), max_count, &delete)?,
+        } => experiments::runs(
+            &open()?,
+            rev.as_deref(),
+            max_count,
+            sort.as_deref(),
+            &delete,
+        )?,
         Command::Compare { subjects } => experiments::compare(&open()?, &subjects)?,
         Command::Merge { rev, prefer } => branches::merge(&open()?, &rev, prefer)?,
         Command::Remote { action } => remotes::remote(&open()?, &cwd, action)?,
