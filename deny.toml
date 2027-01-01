@@ -11,13 +11,11 @@ allow = [
     "MIT",
     "Unicode-3.0",
 ]
-exceptions = [
-    { crate = "aws-lc-sys", allow = ["OpenSSL"] },
-]
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"
