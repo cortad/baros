@@ -75,7 +75,10 @@ fn store(repo: &Repo, path: &str, before: &Metadata) -> Result<FileRef> {
 pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
     let found = scan::scan(repo, &Index::load(repo)?, specs)?;
     if found.is_empty() {
-        bail!("none of the outputs {specs:?} exist");
+        bail!(
+            "none of the outputs {} exist",
+            crate::output::clean(&specs.join(", "))
+        );
     }
     let files: Vec<(&String, &Metadata)> = found.iter().collect();
     let leaves = pool::map(pool::cores(), &files, |&(path, meta)| -> Result<Leaf> {

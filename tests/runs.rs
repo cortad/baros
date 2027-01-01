@@ -153,6 +153,13 @@ fn a_token_in_the_message_is_masked_in_the_run_and_its_outputs() {
 }
 
 #[test]
+fn outputs_that_never_appear_are_named_in_the_warning() {
+    let r = repo();
+    let err = said(&r.root, &["run", "-o", "out", "-o", "logs", "--", "true"]);
+    assert!(err.contains("none of the outputs out, logs exist"), "{err}");
+}
+
+#[test]
 fn a_command_that_cannot_start_leaves_nothing_behind() {
     let r = repo();
     assert!(fails(&r.root, &["run", "--", "/no/such/program"]).contains("cannot start"));
