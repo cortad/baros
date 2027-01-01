@@ -79,11 +79,15 @@ pub(super) fn instance(endpoint: &str, agent: &Agent) -> Result<Credentials> {
         .header("x-aws-ec2-metadata-token-ttl-seconds", "21600")
         .send_empty();
     let token = body(token, INSTANCE)?;
+    let token = token.trim();
+    if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        bail!("{INSTANCE} gave a malformed session token");
+    }
     let get = |name: &str| {
         let url = format!("{endpoint}/latest/meta-data/iam/security-credentials/{name}");
         let reply = agent
             .get(&url)
-            .header("x-aws-ec2-metadata-token", token.trim())
+            .header("x-aws-ec2-metadata-token", token)
             .call();
         body(reply, INSTANCE)
     };
@@ -137,6 +141,13 @@ mod tests {
     fn refuses_a_role_name_that_would_change_the_path() {
         let server = serve(vec![(200, "session".into()), (200, "../x".into())]);
         assert!(instance(&server.url, &agent()).is_err());
+    }
+
+    #[test]
+    fn refuses_a_session_token_that_is_not_one_header_value() {
+        let server = serve(vec![(200, "two\twords".into())]);
+        assert!(instance(&server.url, &agent()).is_err());
+        assert_eq!(server.requests.iter().count(), 1);
     }
 
     #[test]
