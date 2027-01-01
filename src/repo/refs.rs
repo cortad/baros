@@ -21,7 +21,7 @@ impl Repo {
 
     /// Like [`Repo::read_ref`], for a name that came from a directory listing and so is spelled
     /// as on disk already.
-    fn read_listed_ref(&self, name: &str) -> Result<Option<Id>> {
+    pub fn read_listed_ref(&self, name: &str) -> Result<Option<Id>> {
         let text = match fs::read_to_string(self.dir.join(name)) {
             Ok(text) => text,
             Err(e)

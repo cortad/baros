@@ -543,6 +543,14 @@ and checked against their hash whenever they're read. baros flushes
 objects to disk before writing any reference, `HEAD`, or index entry
 that names them.
 
+`baros fsck` checks a whole repository. It reads every object that a
+branch, tag, run, or remote-tracking branch reaches, and every object the
+index names, and checks each one against its hash once, using every core.
+It prints each problem with the reference that reaches it and exits with
+a non-zero status if it finds one. Chunks that a fetch left on the remote
+are reported as not downloaded; `baros fsck --full` counts them as
+missing.
+
 The index caches the size, modification time, change time, and inode of
 each file. This lets `status` and `add` skip reading the contents of
 unchanged files.
