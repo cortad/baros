@@ -1,6 +1,7 @@
 //! Who is asking: the keys requests are signed with, found in the order the AWS tools look for
 //! them, and fetched again before they expire so a long push outlives them.
 
+mod metadata;
 mod process;
 mod sha1;
 mod sso;
@@ -88,6 +89,8 @@ enum Source {
     Process(String),
     Sso(sso::Sso),
     WebIdentity(sts::WebIdentity),
+    Container(metadata::Container),
+    Instance(String),
 }
 
 /// The keys in use, shared by every thread of a transfer.
@@ -117,11 +120,15 @@ impl Held {
 
 impl Keys {
     /// Finds the keys the AWS tools would use: the environment's static keys, then the active
-    /// profile's static keys, `credential_process` and SSO login, then a web identity token.
+    /// profile's static keys, `credential_process` and SSO login, then a web identity token,
+    /// container credentials, and last the EC2 instance role.
     pub(super) fn load(region: &str) -> Result<Keys> {
         let agent = agent();
         let source = source(region)?;
-        let keys = fetch(&source, &agent)?;
+        let keys = match (&source, fetch(&source, &agent)) {
+            (Source::Instance(_), keys) => keys.context(NONE)?,
+            (_, keys) => keys?,
+        };
         Ok(Keys {
             source,
             agent,
@@ -172,10 +179,17 @@ fn source(region: &str) -> Result<Source> {
     if let Some(web) = sts::WebIdentity::configured(region)? {
         return Ok(Source::WebIdentity(web));
     }
-    bail!(NONE)
+    if let Some(container) = metadata::Container::configured()? {
+        return Ok(Source::Container(container));
+    }
+    if env("AWS_EC2_METADATA_DISABLED").is_some_and(|v| v.eq_ignore_ascii_case("true")) {
+        bail!(NONE);
+    }
+    Ok(Source::Instance(metadata::instance_endpoint()?))
 }
 
-/// The client credentials are fetched with.
+/// The client credentials are fetched with. The metadata addresses either answer at once or
+/// do not exist, so waiting long to connect only delays the error on machines without them.
 fn agent() -> Agent {
     Agent::config_builder()
         .http_status_as_error(false)
@@ -192,6 +206,8 @@ fn fetch(source: &Source, agent: &Agent) -> Result<Credentials> {
         Source::Process(command) => process::run(command),
         Source::Sso(sso) => sso.fetch(agent),
         Source::WebIdentity(web) => web.fetch(agent),
+        Source::Container(container) => container.fetch(agent),
+        Source::Instance(endpoint) => metadata::instance(endpoint, agent),
     }
 }
 
