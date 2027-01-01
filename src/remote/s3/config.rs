@@ -4,17 +4,6 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
-/// The link-local addresses of the EC2 instance metadata service and of the ECS and EKS
-/// credential endpoints. Traffic to them never leaves the host, and they only speak plain HTTP,
-/// so they are the one place besides this machine that credentials are fetched from over it.
-const METADATA: &[&str] = &[
-    "169.254.169.254",
-    "fd00:ec2::254",
-    "169.254.170.2",
-    "169.254.170.23",
-    "fd00:ec2::23",
-];
-
 pub(super) fn env(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
@@ -30,18 +19,6 @@ pub(super) fn endpoint_host(url: &str) -> Result<(&'static str, String)> {
         "https" => Ok(("https", host.to_owned())),
         "http" if is_local(host_name(url, host)?) => Ok(("http", host.to_owned())),
         _ => bail!("the S3 endpoint {url} must use https"),
-    }
-}
-
-/// A URL that credentials are fetched from: HTTPS anywhere, plain HTTP only on this machine
-/// and at the metadata addresses.
-pub(super) fn credential_url(url: &str) -> Result<String> {
-    let (scheme, host, _) = split(url)?;
-    let name = host_name(url, host)?;
-    match scheme {
-        "https" => Ok(url.to_owned()),
-        "http" if is_local(name) || METADATA.contains(&name) => Ok(url.to_owned()),
-        _ => bail!("credentials can only come from {url} over https"),
     }
 }
 
@@ -95,7 +72,7 @@ pub(super) fn profile() -> String {
 
 /// Fails when the active profile cannot be used as the AWS tools would use it: `AWS_PROFILE`
 /// names a profile neither file has, or the profile gets its keys in a way baros does not read.
-/// Either way the keys of the machine would be used instead, under a principal nobody chose.
+/// Either way baros would fall through to other keys, under a principal nobody chose.
 pub(super) fn check_profile() -> Result<()> {
     let name = profile();
     let found = [Aws::Config, Aws::Credentials].map(|file| section(file, &section_name(file)));
@@ -185,27 +162,5 @@ mod tests {
         assert!(endpoint_host("https://user@host/path").is_err());
         assert!(endpoint_host("https://host/path").is_err());
         assert!(endpoint_host("http://169.254.169.254").is_err());
-    }
-
-    #[test]
-    fn plain_http_for_credentials_only_at_the_metadata_addresses() {
-        for url in [
-            "http://169.254.169.254",
-            "http://[fd00:ec2::254]:80",
-            "http://169.254.170.2/v2/credentials/abc",
-            "http://169.254.170.23/v1/credentials",
-            "http://127.0.0.1:8080/creds",
-            "https://creds.example.com/role",
-        ] {
-            assert!(credential_url(url).is_ok(), "{url}");
-        }
-        for url in [
-            "http://creds.example.com/role",
-            "http://169.254.169.254.example.com",
-            "http://169.254.170.2@evil.example.com/",
-            "ftp://169.254.169.254",
-        ] {
-            assert!(credential_url(url).is_err(), "{url}");
-        }
     }
 }
