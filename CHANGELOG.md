@@ -13,14 +13,16 @@ Notable changes to baros, newest first. Versions follow [Semantic Versioning](ht
 
 ### Changed
 
-- `status` walks the working tree on every core and is faster across many files.
-- Stored objects are written to disk as soon as they are made.
+- `status` is faster: it walks a tree of a thousand or more tracked files on every core, and right after a commit or checkout it no longer reads the last commit's trees.
+- On Linux, adding many files is faster: baros starts writing each stored object to disk as soon as it is made. What is durable, and when, is unchanged.
+- `status` and `add` leave out a directory that holds a `.baros` of its own: another repository, or a working tree placed inside this one.
+- When two of a remote's branches cannot both be tracked, the warning says the fix is on the remote, and which one to remove when the other is already tracked here.
 - A fetch drops a stale tracking ref that is in its way and says which ones it dropped.
 - Checking out `HEAD` keeps the branch.
 
 ### Fixed
 
-- An object is decoded only from the encoding baros writes.
+- baros refuses an object, whether fetched or read locally, that is not in the exact encoding it writes.
 
 ## 0.1.0
 

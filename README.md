@@ -26,16 +26,21 @@ checkpoints.
 
 ## Installation
 
-baros runs on Linux and macOS and ships as a single executable. To get the
-newest version, build it from source with Cargo (Rust 1.89 or newer):
+baros runs on Linux and macOS and ships as a single executable. Build the
+latest release from source with Cargo (Rust 1.89 or newer):
+
+```sh
+cargo install --locked --git https://github.com/cortad/baros --tag v0.2.0
+```
+
+To build the newest, unreleased code on `main` instead:
 
 ```sh
 cargo install --locked --git https://github.com/cortad/baros
 ```
 
 Prebuilt binaries are available with [each release](https://github.com/cortad/baros/releases).
-The Linux binaries need glibc 2.34 or newer. Working trees and ranked runs
-arrived in 0.2.0; the 0.1.0 binaries do not have them.
+The Linux binaries need glibc 2.34 or newer.
 
 Each archive comes with a `.sha256` file. Check the download against it
 before unpacking.
@@ -50,14 +55,6 @@ On macOS, use `shasum -a 256 -c` instead.
 
 If you're familiar with `git`, you already know most of the commands.
 
-baros signs commits with the name and email from git's configuration. On a
-machine without them, set them once in each repository after `baros init`.
-
-```sh
-baros config user.name "Your Name"
-baros config user.email you@example.com
-```
-
 To start tracking an existing project, run the following in its root
 directory.
 
@@ -66,6 +63,16 @@ baros init
 baros add train.py data
 baros status
 baros commit -m "Add training script and dataset"
+```
+
+baros records the author of each commit as `user.name` and `user.email` from
+`baros config`, or from git's configuration if those are not set. The author
+is not verified. On a machine without either, set them once in each
+repository after `baros init`. See [Author information](#author-information).
+
+```sh
+baros config user.name "Your Name"
+baros config user.email you@example.com
 ```
 
 You can create a branch to try a different way of preparing the data.
