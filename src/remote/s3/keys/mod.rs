@@ -27,7 +27,8 @@ const AHEAD: i64 = 300;
 /// When fetching new keys fails while the current ones still work, the next try waits this long.
 const RETRY_FETCH: i64 = 30;
 
-const NONE: &str = "no S3 credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or configure the active profile in ~/.aws";
+const NONE: &str = "no S3 credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or configure the active profile in ~/.aws; baros does not use an instance role or container credentials";
+const WEB_ONLY_ON_AWS: &str = ", and uses AWS_WEB_IDENTITY_TOKEN_FILE only for buckets on AWS";
 
 #[derive(Clone)]
 pub(super) struct Credentials {
@@ -118,11 +119,11 @@ impl Held {
 impl Keys {
     /// Finds the keys the AWS tools would use: the environment's static keys, then the active
     /// profile's static keys, `credential_process` and SSO login, and last a web identity
-    /// token. The machine's own keys, from container credentials or an EC2 instance role, are
-    /// never used.
-    pub(super) fn load(region: &str) -> Result<Keys> {
+    /// token, used only when `aws` says the bucket is on AWS. The machine's own keys, from
+    /// container credentials or an EC2 instance role, are never used.
+    pub(super) fn load(region: &str, aws: bool) -> Result<Keys> {
         let agent = agent();
-        let source = source(region)?;
+        let source = source(region, aws)?;
         let keys = fetch(&source, &agent)?;
         Ok(Keys {
             source,
@@ -151,7 +152,7 @@ impl Keys {
     }
 }
 
-fn source(region: &str) -> Result<Source> {
+fn source(region: &str, aws: bool) -> Result<Source> {
     if let (Some(access), Some(secret)) = (env("AWS_ACCESS_KEY_ID"), env("AWS_SECRET_ACCESS_KEY")) {
         let token = env("AWS_SESSION_TOKEN");
         let keys = Credentials::new(access, secret, token, None, "the environment")?;
@@ -172,10 +173,13 @@ fn source(region: &str) -> Result<Source> {
     if let Some(sso) = sso::Sso::configured()? {
         return Ok(Source::Sso(sso));
     }
-    if let Some(web) = sts::WebIdentity::configured(region)? {
-        return Ok(Source::WebIdentity(web));
+    if !aws {
+        let web = env("AWS_WEB_IDENTITY_TOKEN_FILE").map_or("", |_| WEB_ONLY_ON_AWS);
+        bail!("{NONE}{web}");
     }
-    bail!(NONE)
+    let web = sts::WebIdentity::configured(region)?.context(NONE)?;
+    web.announce();
+    Ok(Source::WebIdentity(web))
 }
 
 /// The client credentials are fetched with.

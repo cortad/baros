@@ -531,7 +531,9 @@ baros looks for credentials in the following order.
 2. The active profile's keys in `~/.aws/credentials`
 3. The active profile's `credential_process`
 4. The active profile's single sign-on, after `aws sso login`
-5. `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`
+5. `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, only for buckets
+   on AWS. This is how an EKS pod gets its service account's role, so
+   baros prints the `AWS_ROLE_ARN` it signs as on stderr.
 
 If none of these supplies keys, baros stops with `no S3 credentials`.
 It never uses container credentials or an EC2 instance role.
