@@ -26,7 +26,10 @@ fn location(test: &str) -> Option<String> {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    Some(format!("s3://{bucket}/{test}-{}-{nanos}", std::process::id()))
+    Some(format!(
+        "s3://{bucket}/{test}-{}-{nanos}",
+        std::process::id()
+    ))
 }
 
 fn seeded(url: &str) -> (tempfile::TempDir, PathBuf) {
@@ -66,7 +69,10 @@ fn a_new_checkpoint_sends_only_what_changed() {
     assert_eq!(sent_objects(&said(&ana, &["push"])), 0);
 
     ok(dir.path(), &["clone", &url, "bo"]);
-    assert_eq!(fs::read(dir.path().join("bo/weights.bin")).unwrap(), weights);
+    assert_eq!(
+        fs::read(dir.path().join("bo/weights.bin")).unwrap(),
+        weights
+    );
 }
 
 /// Each agent commits a result and pushes until the push goes through, pulling after every
