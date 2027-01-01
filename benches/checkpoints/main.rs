@@ -9,7 +9,8 @@
 //! another commit trains on slightly different text. Tools that are not installed are left out,
 //! and each works in a temporary directory deleted before the next one starts.
 //! `BAROS_BASELINE=<path to a baros binary>` adds a column for that binary, to compare a change
-//! with the version before it. Times compare only within one run.
+//! with the version before it. Times compare only within one run. `BAROS_BENCH_SERIES=<dir>`
+//! writes the checkpoints there and keeps them, to load them in other tools afterwards.
 
 mod formats;
 mod gpt;
@@ -128,8 +129,13 @@ fn tools() -> Vec<Tool> {
 fn main() {
     let checkpoints = setting("BAROS_BENCH_CHECKPOINTS", 10);
     let every = setting("BAROS_BENCH_STEPS", 100);
-    let series = tempfile::tempdir().unwrap();
-    let trained = train(series.path(), checkpoints, every);
+    let temp = tempfile::tempdir().unwrap();
+    let series = match std::env::var_os("BAROS_BENCH_SERIES") {
+        Some(dir) => PathBuf::from(dir),
+        None => temp.path().to_owned(),
+    };
+    fs::create_dir_all(&series).unwrap();
+    let trained = train(&series, checkpoints, every);
     let tools: Vec<Tool> = tools().into_iter().filter(installed).collect();
 
     println!("{trained}\n");
@@ -137,12 +143,10 @@ fn main() {
     println!("| {checkpoints} checkpoints | {} |", names.join(" | "));
     println!("|---|{}", "---:|".repeat(names.len()));
     for format in &FORMATS {
-        let size = fs::metadata(checkpoint(series.path(), format, 0))
-            .unwrap()
-            .len();
+        let size = fs::metadata(checkpoint(&series, format, 0)).unwrap().len();
         let columns: Vec<Row> = tools
             .iter()
-            .map(|tool| measure(tool, format, series.path(), checkpoints))
+            .map(|tool| measure(tool, format, &series, checkpoints))
             .collect();
         let row = |label: &str, cell: fn(&Row) -> String| {
             let cells: Vec<String> = columns.iter().map(cell).collect();
