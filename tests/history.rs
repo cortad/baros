@@ -14,6 +14,29 @@ use common::*;
 const PAST_THE_INDEX_LOCK_PATIENCE: Duration = Duration::from_secs(31);
 
 #[test]
+fn status_across_a_tree_large_enough_to_walk_on_every_core() {
+    let r = repo();
+    for i in 0..1200 {
+        let dir = r.root.join(format!("shards/{:02}", i % 40));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{i}.json")), format!("{{\"i\": {i}}}\n")).unwrap();
+    }
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Shards"]);
+    assert!(ok(&r.root, &["status"]).contains("working tree clean"));
+
+    fs::write(r.root.join("shards/07/7.json"), "{}\n").unwrap();
+    fs::remove_file(r.root.join("shards/08/8.json")).unwrap();
+    fs::write(r.root.join("shards/09/new.json"), "{}\n").unwrap();
+    assert_eq!(
+        ok(&r.root, &["status", "-s"]),
+        " M shards/07/7.json\n D shards/08/8.json\n?? shards/09/new.json\n"
+    );
+    ok(&r.root, &["add", "shards/07/7.json"]);
+    assert!(ok(&r.root, &["status", "-s"]).starts_with("M  shards/07/7.json\n"));
+}
+
+#[test]
 fn commits_and_history() {
     let r = repo();
     fs::write(r.root.join("config.yaml"), "lr: 1e-3\n").unwrap();
