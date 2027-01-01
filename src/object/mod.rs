@@ -121,7 +121,7 @@ impl Tree {
                 },
             });
         }
-        Ok(Tree { entries })
+        canonical(bytes, Tree { entries }, Tree::encode, "tree")
     }
 }
 
@@ -148,7 +148,7 @@ impl List {
                 Ok((parse_id(id)?, len.parse()?))
             })
             .collect::<Result<_>>()?;
-        Ok(List { chunks })
+        canonical(bytes, List { chunks }, List::encode, "list")
     }
 }
 
@@ -211,12 +211,13 @@ impl Commit {
             }
         }
         check_text(&message, true)?;
-        Ok(Commit {
+        let commit = Commit {
             tree: tree.context("commit has no tree")?,
             parents,
             author: author.context("commit has no author")?,
             message,
-        })
+        };
+        canonical(bytes, commit, Commit::encode, "commit")
     }
 }
 
@@ -242,6 +243,16 @@ fn after_kind<'a>(bytes: &'a [u8], kind: &str) -> Result<&'a str> {
     text.strip_prefix(kind)
         .and_then(|r| r.strip_prefix('\n'))
         .with_context(|| format!("not a {kind} object"))
+}
+
+/// Refuses an object that decodes but is not byte for byte what encoding it gives back, so that
+/// one object never has two ids: the parsers alone would take `\r\n` line ends, a missing last
+/// line break or a size written as `+1`.
+fn canonical<T>(bytes: &[u8], decoded: T, encode: fn(&T) -> Vec<u8>, kind: &str) -> Result<T> {
+    if encode(&decoded) != bytes {
+        bail!("the {kind} is not written the way baros writes one");
+    }
+    Ok(decoded)
 }
 
 fn body<'a>(bytes: &'a [u8], kind: &str) -> Result<impl Iterator<Item = &'a str>> {
@@ -275,6 +286,24 @@ mod tests {
             email: "ana@example.com".into(),
             time: 1_767_225_600,
         }
+    }
+
+    #[test]
+    fn only_the_way_baros_writes_an_object_decodes() {
+        let id = Id::of(b"weights");
+        let tree = format!("tree\n- blob {id} 1 a\n");
+        assert!(Tree::decode(tree.as_bytes()).is_ok());
+        for other in [
+            format!("tree\r\n- blob {id} 1 a\r\n"),
+            format!("tree\n- blob {id} 1 a"),
+            format!("tree\n- blob {id} +1 a\n"),
+            format!("tree\n- blob {id} 01 a\n"),
+        ] {
+            assert!(Tree::decode(other.as_bytes()).is_err(), "{other:?}");
+        }
+        assert!(List::decode(format!("list\n{id} 01\n").as_bytes()).is_err());
+        let commit = format!("commit\ntree {id}\nauthor Ana <a@b> +5\n\nmessage\n");
+        assert!(Commit::decode(commit.as_bytes()).is_err());
     }
 
     #[test]

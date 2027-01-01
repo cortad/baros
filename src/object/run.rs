@@ -5,8 +5,8 @@ use std::fmt::Write;
 use anyhow::{Context, Result, bail};
 
 use super::{
-    FileRef, Signature, check_metric_name, check_run_id, check_text, parse_file_ref, parse_id,
-    split_message,
+    FileRef, Signature, canonical, check_metric_name, check_run_id, check_text, parse_file_ref,
+    parse_id, split_message,
 };
 use crate::id::Id;
 
@@ -141,7 +141,7 @@ impl Run {
             }
         }
         check_text(&message, true)?;
-        Ok(Run {
+        let run = Run {
             id: id.context("run has no id")?,
             version,
             snapshot: snapshot.context("run has no snapshot")?,
@@ -156,7 +156,8 @@ impl Run {
             metrics,
             series,
             message,
-        })
+        };
+        canonical(bytes, run, Run::encode, "run")
     }
 }
 
