@@ -84,12 +84,12 @@ fn a_tag_or_branch_at_a_runs_outputs_stops_the_push() {
     let err = fails(&ana, &["push"]);
     assert!(err.contains(&format!("tag best {refusal}")), "{err}");
     let remedy = format!("`baros push origin --with-edits {run}`");
-    let untag = "or delete it with `baros tag -d best`";
+    let untag = "or delete tag best with `baros tag -d best`";
     assert!(err.contains(&remedy) && err.contains(untag), "{err}");
 
     let err = fails(&ana, &["runs", "--delete", &run]);
     assert!(err.contains(&format!("tag best {refusal}")), "{err}");
-    let untag = "Delete tag best first with `baros tag -d best`";
+    let untag = "First delete tag best with `baros tag -d best`";
     assert!(
         err.contains(untag) && !err.contains("--with-edits"),
         "{err}"
@@ -111,7 +111,7 @@ fn a_tag_or_branch_at_a_runs_outputs_stops_the_push() {
     assert!(objects_holding(shared, token("a").as_bytes()) > 0);
     let err = fails(&ana, &["runs", "--delete", &run]);
     assert!(err.contains(&format!("branch keep {refusal}")), "{err}");
-    let unbranch = "Delete branch keep first with `baros branch -d keep`";
+    let unbranch = "First delete branch keep with `baros branch -d keep`";
     assert!(err.contains(unbranch), "{err}");
 
     let mirror = dir.path().join("mirror").display().to_string();
@@ -127,6 +127,64 @@ fn a_tag_or_branch_at_a_runs_outputs_stops_the_push() {
 }
 
 #[test]
+fn one_refusal_names_every_run_a_push_would_send() {
+    let (_dir, ana, _bo, shared) = remote_pair();
+    let shared = Path::new(&shared);
+    let first = run_with_token(&ana, &token("a"));
+    ok(&ana, &["tag", "best", &first]);
+    let second = run_with_token(&ana, &token("b"));
+    ok(&ana, &["tag", "next", &second]);
+    let mut runs = [first.as_str(), second.as_str()];
+    runs.sort_unstable();
+    let both = format!(
+        "`baros push origin --with-edits {} --with-edits {}`",
+        runs[0], runs[1]
+    );
+
+    let err = fails(&ana, &["push"]);
+    for (tag, run) in [("best", &first), ("next", &second)] {
+        let refusal = format!("tag {tag} reaches the outputs of run {run}");
+        assert!(err.contains(&refusal), "{err}");
+    }
+    assert!(err.contains(&both), "{err}");
+
+    let err = fails(&ana, &["push", "origin", "--with-edits", &first]);
+    assert!(!err.contains(&format!("run {first}, which")), "{err}");
+    assert!(err.contains(&both), "{err}");
+    assert_eq!(objects_holding(shared, token("a").as_bytes()), 0);
+
+    let hint: Vec<&str> = both.trim_matches('`').split(' ').skip(1).collect();
+    ok(&ana, &hint);
+    assert!(objects_holding(shared, token("a").as_bytes()) > 0);
+    assert!(objects_holding(shared, token("b").as_bytes()) > 0);
+}
+
+#[test]
+fn a_detached_head_at_a_runs_outputs_keeps_the_run() {
+    let (dir, ana, _bo, _shared) = remote_pair();
+    let run = run_with_token(&ana, &token("a"));
+    let refusal = format!("reaches the outputs of run {run}");
+
+    ok(&ana, &["checkout", "--force", &run]);
+    let err = fails(&ana, &["runs", "--delete", &run]);
+    assert!(err.contains(&refusal) && err.contains("HEAD in "), "{err}");
+    assert!(err.contains("First check out a branch in "), "{err}");
+    assert!(ok(&ana, &["runs"]).contains(&run));
+
+    ok(&ana, &["switch", "main"]);
+    let look = dir.path().join("look").display().to_string();
+    ok(&ana, &["worktree", "add", &look, &run]);
+    let err = fails(&ana, &["runs", "--delete", &run]);
+    assert!(err.contains(&refusal), "{err}");
+    let only_look = format!("look {refusal}");
+    assert!(
+        err.starts_with("error: HEAD in ") && err.contains(&only_look),
+        "{err}"
+    );
+    assert!(ok(&ana, &["runs"]).contains(&run));
+}
+
+#[test]
 fn a_run_started_from_another_runs_outputs_stops_the_push() {
     let (_dir, ana, _bo, shared) = remote_pair();
     let first = run_with_token(&ana, &token("a"));
@@ -136,7 +194,7 @@ fn a_run_started_from_another_runs_outputs_stops_the_push() {
 
     let err = fails(&ana, &["push", "origin", "main"]);
     let refusal = format!("run {second}'s version reaches the outputs of run {first}");
-    let instead = format!("or delete it with `baros runs --delete {second}`");
+    let instead = format!("or delete run {second} with `baros runs --delete {second}`");
     assert!(err.contains(&refusal) && err.contains(&instead), "{err}");
     let shared = Path::new(&shared);
     assert_eq!(objects_holding(shared, token("a").as_bytes()), 0);

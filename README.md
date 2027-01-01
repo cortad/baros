@@ -298,14 +298,15 @@ them.
 
 A tag or branch at a run's outputs, a commit made on top of them, or a
 run started from them would send the edits along with the rest of the
-outputs commit. In that case the push stops and names the run, the
-files and the tag, branch or run that reaches them. Check the files, then
-name the run with `--with-edits`, or delete the tag or run, or push
-another branch. The run is what lets a push see that the outputs commit
-holds edits, so `baros runs --delete` keeps a run with uncommitted edits
-while a tag, a branch or another run reaches its outputs, even after
-`--with-edits` sent them to one remote. Delete that tag, branch or run
-first.
+outputs commit. In that case the push stops and names each such run, its
+files and the tag, branch or run that reaches them, with one command that
+names them all. Check the files, then run that command, or delete the
+tag or run, or push another branch. The run is what lets a push see that
+the outputs commit holds edits, so `baros runs --delete` keeps a run with
+uncommitted edits while a tag, a branch, another run or a working tree's
+detached HEAD reaches its outputs, even after `--with-edits` sent them to
+one remote. Delete that tag, branch or run, or check out a branch in that
+working tree, first.
 
 The remote still receives the name, size and content hash of each edited
 file. Anyone who can read the remote can test guesses against the hash,

@@ -1,6 +1,7 @@
 //! What a push sends of runs' uncommitted edits: their tree entries always, and their content
 //! only for the runs named with `--with-edits`. A ref at a run's outputs would send that content
-//! too, so a push through one stops, and so does deleting the run while one is there.
+//! too, so a push through one stops, and so does deleting the run while one, or a detached HEAD,
+//! is there.
 
 use std::collections::HashSet;
 
@@ -15,7 +16,7 @@ use crate::id::Id;
 use crate::object::{Run, check_run_id};
 use crate::output::clean;
 use crate::pool;
-use crate::repo::Repo;
+use crate::repo::{Head, Repo};
 use crate::snapshot::Snapshot;
 
 /// The runs `names` gives, each checked to be a run here.
@@ -29,11 +30,13 @@ pub(super) fn shared_runs(repo: &Repo, names: &[String]) -> Result<HashSet<Strin
     Ok(names.iter().cloned().collect())
 }
 
-/// A commit a push walks from, as a refusal names it.
+/// A commit a push walks from, or that `runs --delete` counts, as a refusal names it.
 pub enum Root {
     Branch(String),
     Tag(String),
     Version(String),
+    /// A working tree's detached HEAD, by the tree's root.
+    Head(String),
 }
 
 impl Root {
@@ -42,14 +45,19 @@ impl Root {
             Root::Branch(branch) => format!("branch {branch}"),
             Root::Tag(tag) => format!("tag {tag}"),
             Root::Version(run) => format!("run {run}'s version"),
+            Root::Head(root) => format!("HEAD in {root}"),
         }
     }
 
-    fn removal(&self) -> String {
+    /// How to take this root away.
+    fn release(&self) -> String {
         match self {
-            Root::Branch(branch) => format!("`baros branch -d {branch}`"),
-            Root::Tag(tag) => format!("`baros tag -d {tag}`"),
-            Root::Version(run) => format!("`baros runs --delete {run}`"),
+            Root::Branch(branch) => {
+                format!("delete branch {branch} with `baros branch -d {branch}`")
+            }
+            Root::Tag(tag) => format!("delete tag {tag} with `baros tag -d {tag}`"),
+            Root::Version(run) => format!("delete run {run} with `baros runs --delete {run}`"),
+            Root::Head(root) => format!("check out a branch in {root}"),
         }
     }
 
@@ -57,7 +65,7 @@ impl Root {
     fn instead(&self) -> String {
         match self {
             Root::Branch(_) => "push another branch".to_owned(),
-            _ => format!("delete it with {}", self.removal()),
+            _ => self.release(),
         }
     }
 }
@@ -65,9 +73,10 @@ impl Root {
 /// Refuses a push when one of `roots` reaches the outputs of a run that is not `shared` and
 /// whose edits, as this repository holds them, the remote lacks. An outputs commit holds every
 /// file its run ran on, so sending it would send the edits a push otherwise keeps. Outputs
-/// `known` to the remote are no concern. `again` is the command that repeats this push, for the
-/// hint. Returns the edits in the outputs reached that this repository does not hold, which no
-/// push from here can send.
+/// `known` to the remote are no concern. `again` is the command that repeats this push; the hint
+/// adds every run named already and every run refused, so following it once is enough. Returns
+/// the edits in the outputs reached that this repository does not hold, which no push from here
+/// can send.
 pub(super) fn refuse_reached(
     repo: &Repo,
     remote: &dyn Remote,
@@ -77,13 +86,17 @@ pub(super) fn refuse_reached(
     again: &str,
 ) -> Result<HashSet<Id>> {
     let reached = reachable(repo, roots.iter().map(|(_, id)| *id))?;
+    let runs = all_runs(repo)?;
     let mut unheld = HashSet::new();
-    for run in all_runs(repo)? {
+    let mut refused = Vec::new();
+    let mut named: Vec<&str> = shared.iter().map(String::as_str).collect();
+    let mut instead = Vec::new();
+    for run in &runs {
         let Some(output) = run.output else { continue };
         if known.contains(&output) || !reached.contains(&output) {
             continue;
         }
-        let (held, elsewhere) = held_here(repo, edits(repo, &run)?);
+        let (held, elsewhere) = held_here(repo, edits(repo, run)?);
         unheld.extend(elsewhere.values().map(|leaf| leaf.content.id));
         if shared.contains(&run.id) {
             continue;
@@ -91,17 +104,33 @@ pub(super) fn refuse_reached(
         let missing = lacking(remote, held)?;
         if !missing.is_empty() {
             let root = reaching(repo, roots, &output)?;
-            bail!(
-                "{} reaches the outputs of run {}, which hold its uncommitted edits to {}; a push keeps those on this machine, so check them and send them with `{again} --with-edits {}`, or {}",
+            refused.push(format!(
+                "{} reaches the outputs of run {}, which hold its uncommitted edits to {}",
                 root.name(),
                 run.id,
-                paths(&missing),
-                run.id,
-                root.instead()
-            );
+                paths(&missing)
+            ));
+            named.push(&run.id);
+            let way = root.instead();
+            if !instead.contains(&way) {
+                instead.push(way);
+            }
         }
     }
-    Ok(unheld)
+    if refused.is_empty() {
+        return Ok(unheld);
+    }
+    named.sort_unstable();
+    let flags: Vec<String> = named
+        .iter()
+        .map(|run| format!("--with-edits {run}"))
+        .collect();
+    bail!(
+        "{}; a push keeps those on this machine, so check them and send them with `{again} {}`, or {}",
+        refused.join("; "),
+        flags.join(" "),
+        instead.join(" and ")
+    )
 }
 
 fn reaching<'a>(repo: &Repo, roots: &'a [(Root, Id)], commit: &Id) -> Result<&'a Root> {
@@ -113,11 +142,12 @@ fn reaching<'a>(repo: &Repo, roots: &'a [(Root, Id)], commit: &Id) -> Result<&'a
     Ok(&roots[0].0)
 }
 
-/// Refuses to delete `run` while it has uncommitted edits and a branch, a tag or the version of
-/// a run not in `deleting` reaches its outputs. A push finds those edits through the run, so
-/// once the run is gone, a push of that ref to any remote sends them. Whether some remote
-/// already has them does not matter: `--with-edits` consents for one remote, and the edits of
-/// a run fetched without them can still be brought from the remote that has them.
+/// Refuses to delete `run` while it has uncommitted edits and a branch, a tag, the version of a
+/// run not in `deleting` or a detached HEAD reaches its outputs. A push finds those edits
+/// through the run, so once the run is gone, a push of that ref, or of one made at that HEAD,
+/// to any remote sends them. Whether some remote already has them does not matter:
+/// `--with-edits` consents for one remote, and the edits of a run fetched without them can
+/// still be brought from the remote that has them.
 pub fn refuse_delete(repo: &Repo, run: &Run, deleting: &[String]) -> Result<()> {
     let Some(output) = run.output else {
         return Ok(());
@@ -138,17 +168,18 @@ pub fn refuse_delete(repo: &Repo, run: &Run, deleting: &[String]) -> Result<()> 
         [one] => ("reaches", one.clone(), format!("{one} is")),
         _ => ("reach", "them".to_owned(), "they are".to_owned()),
     };
-    let removals: Vec<String> = reaching.iter().map(Root::removal).collect();
+    let releases: Vec<String> = reaching.iter().map(Root::release).collect();
     bail!(
-        "{} {verb} the outputs of run {}, which hold its uncommitted edits to {}. The run is what keeps a push of {them} from sending those edits, so it stays while {while_here} here. Delete {them} first with {}. Nothing was deleted",
+        "{} {verb} the outputs of run {}, which hold its uncommitted edits to {}. The run is what keeps a push from sending those edits through {them}, so it stays while {while_here} here. First {}. Nothing was deleted",
         names.join(", "),
         run.id,
         paths(&files),
-        removals.join(" and ")
+        releases.join(" and ")
     )
 }
 
-/// Every branch and tag here, and the versions of the runs not in `skip`.
+/// Every branch and tag here, the versions of the runs not in `skip`, and the HEAD of every
+/// working tree detached at a commit, from which a branch or tag can be made at any time.
 fn local_roots(repo: &Repo, skip: &[String]) -> Result<Vec<(Root, Id)>> {
     let mut roots = Vec::new();
     for (full, id) in repo.refs("refs/heads")? {
@@ -165,6 +196,11 @@ fn local_roots(repo: &Repo, skip: &[String]) -> Result<Vec<(Root, Id)>> {
         }
         if let Some(version) = run.version {
             roots.push((Root::Version(run.id), version));
+        }
+    }
+    for tree in repo.worktrees()? {
+        if let Head::Detached(id) = tree.head {
+            roots.push((Root::Head(clean(&tree.root.display().to_string())), id));
         }
     }
     Ok(roots)
