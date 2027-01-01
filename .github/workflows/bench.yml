@@ -9,6 +9,9 @@ on:
       workload-megabytes:
         description: Size of the base model and the dataset in the workloads, in MiB
         default: "256"
+      baseline:
+        description: A branch, tag or commit whose baros to measure beside this one, as "baros (baseline)"
+        default: ""
 
 permissions:
   contents: read
@@ -30,11 +33,22 @@ jobs:
           "$RUNNER_TEMP/dvc/bin/pip" install --require-hashes --only-binary :all: -r benches/build-requirements.txt
           "$RUNNER_TEMP/dvc/bin/pip" install --require-hashes --only-binary :all: --no-binary antlr4-python3-runtime --no-build-isolation -r benches/dvc-requirements.txt
           echo "$RUNNER_TEMP/dvc/bin" >> "$GITHUB_PATH"
+      - name: Build the baseline
+        if: inputs.baseline != ''
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          git fetch --no-tags --depth 1 origin "$BASELINE"
+          git worktree add --detach "$RUNNER_TEMP/baseline" FETCH_HEAD
+          cargo build --release --locked --manifest-path "$RUNNER_TEMP/baseline/Cargo.toml" --target-dir "$RUNNER_TEMP/baseline-target"
+          echo "BAROS_BASELINE=$RUNNER_TEMP/baseline-target/release/baros" >> "$GITHUB_ENV"
+          echo "BASELINE_DESCRIBED=$BASELINE at $(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_ENV"
       - name: Describe the runner
         run: |
           {
             echo "$(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p'), $(free -g | awk '/^Mem:/ {print $2}') GiB of memory"
             echo "$(git --version), $(git lfs version | cut -d' ' -f1), DVC $(dvc --version)"
+            if [ -n "${BASELINE_DESCRIBED:-}" ]; then echo "baros (baseline) is $BASELINE_DESCRIBED"; fi
             echo "$(df -h --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ') free on the disk the benchmarks use"
             echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
