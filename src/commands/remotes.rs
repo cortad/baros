@@ -108,11 +108,22 @@ pub fn fetch(repo: &Repo, name: Option<&str>) -> Result<()> {
 
 /// Fetches, then merges. What the fetch dropped is printed first, so a merge that stops still
 /// shows the commits those refs named.
-pub fn pull(repo: &Repo, name: Option<&str>, prefer: Option<Side>) -> Result<()> {
+pub fn pull(
+    repo: &Repo,
+    name: Option<&str>,
+    theirs: Option<&str>,
+    prefer: Option<Side>,
+) -> Result<()> {
+    if let Some(theirs) = theirs {
+        check_ref_name(theirs)?;
+    }
     let branch = current_branch(repo)?;
     let fetched = remote::fetch(repo, name)?;
     print_dropped(&fetched);
-    print_merged(remote::merge_fetched(repo, &fetched, &branch, prefer)?);
+    let theirs = theirs.unwrap_or(&branch);
+    print_merged(remote::merge_fetched(
+        repo, &fetched, &branch, theirs, prefer,
+    )?);
     Ok(())
 }
 
