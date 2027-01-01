@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-31
           components: rust-src
       - run: cargo test --locked -Zbuild-std --target x86_64-unknown-linux-gnu
 
@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-31
           components: miri
       - run: cargo miri setup
-      - run: cargo miri test --locked --lib -- chunk::tests object:: id::tests redact::
+      - run: 'cargo miri test --locked --lib -- chunk::tests object:: id::tests redact::'
