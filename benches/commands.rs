@@ -2,7 +2,8 @@
 //!
 //! `cargo bench` uses a 1 GiB checkpoint; set `BAROS_BENCH_MB` for another size. Tools that
 //! are not installed are left out. Each tool works in its own temporary directory, deleted
-//! before the next one starts.
+//! before the next one starts. Every cell is the median of three repetitions, and the rows
+//! that commit into an empty repository start each repetition from a new one.
 
 use std::fs::{self, File};
 use std::io::{Seek, SeekFrom, Write};
@@ -10,9 +11,16 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
+use tempfile::TempDir;
+
 const SMALL_FILES: usize = 10_000;
 const SMALL_SIZE: usize = 4096;
 const EDIT: usize = 4096;
+const REPEATS: usize = 3;
+
+/// The checkpoint before the last edit and after it. Checking them out in turn replaces the
+/// file every time.
+const VERSIONS: [&str; 2] = ["main~1", "main"];
 
 type Steps = Vec<Vec<String>>;
 
@@ -29,7 +37,7 @@ struct Tool {
     init: Steps,
     save: fn(&str) -> Steps,
     status: Steps,
-    previous: Steps,
+    checkout: fn(&str) -> Steps,
     store: &'static [&'static str],
 }
 
@@ -41,35 +49,35 @@ fn tools() -> Vec<Tool> {
             init: steps(&["baros init"]),
             save: |_| steps(&["baros add .", "baros commit -m v"]),
             status: steps(&["baros status -s"]),
-            previous: steps(&["baros checkout HEAD~1"]),
+            checkout: |rev| steps(&[&format!("baros checkout {rev}")]),
             store: &[".baros"],
         },
         Tool {
             name: "git",
             needs: "git",
-            init: steps(&["git init -q"]),
+            init: steps(&["git init -q -b main"]),
             save: |_| steps(&["git add .", "git commit -q -m v"]),
             status: steps(&["git status -s"]),
-            previous: steps(&["git checkout -q HEAD~1"]),
+            checkout: |rev| steps(&[&format!("git checkout -q {rev}")]),
             store: &[".git"],
         },
         Tool {
             name: "git with LFS",
             needs: "git-lfs",
             init: steps(&[
-                "git init -q",
+                "git init -q -b main",
                 "git lfs install --local",
                 "git lfs track *.bin",
             ]),
             save: |_| steps(&["git add .", "git commit -q -m v"]),
             status: steps(&["git status -s"]),
-            previous: steps(&["git checkout -q HEAD~1"]),
+            checkout: |rev| steps(&[&format!("git checkout -q {rev}")]),
             store: &[".git"],
         },
         Tool {
             name: "DVC",
             needs: "dvc",
-            init: steps(&["git init -q", "dvc init -q"]),
+            init: steps(&["git init -q -b main", "dvc init -q"]),
             save: |target| {
                 let dvc_file = format!("{target}.dvc");
                 vec![
@@ -85,7 +93,7 @@ fn tools() -> Vec<Tool> {
                 ]
             },
             status: steps(&["dvc status"]),
-            previous: steps(&["git checkout -q HEAD~1", "dvc checkout -q"]),
+            checkout: |rev| steps(&[&format!("git checkout -q {rev}"), "dvc checkout -q"]),
             store: &[".dvc/cache", ".git"],
         },
     ]
@@ -108,7 +116,7 @@ fn main() {
         format!("status across {SMALL_FILES} unchanged files"),
     ];
     let names: Vec<&str> = tools.iter().map(|t| t.name).collect();
-    println!("| | {} |", names.join(" | "));
+    println!("| median of {REPEATS} repetitions | {} |", names.join(" | "));
     println!("|---|{}", "---:|".repeat(names.len()));
     for (i, label) in labels.iter().enumerate() {
         let cells: Vec<&str> = columns.iter().map(|c| c[i].as_str()).collect();
@@ -126,30 +134,63 @@ fn installed(tool: &Tool) -> bool {
 }
 
 fn measure(tool: &Tool, mb: usize) -> Vec<String> {
-    let dir = tempfile::tempdir().unwrap();
+    let (add, dir) = first_commit(tool, "model.bin", |root| {
+        write_noise(&root.join("model.bin"), mb << 20, 1);
+    });
     let root = dir.path();
-    run_all(root, &tool.init);
-    write_noise(&root.join("model.bin"), mb << 20, 1);
+    let status = median_time(|_| run_all(root, &tool.status));
+    let (saves, grown): (Vec<f64>, Vec<u64>) = repeat(|n| edit_and_save(tool, root, mb, n))
+        .into_iter()
+        .unzip();
+    let previous = median_time(|n| run_all(root, &(tool.checkout)(VERSIONS[n % 2])));
+    drop(dir);
 
-    let add = timed(|| run_all(root, &(tool.save)("model.bin")));
-    let status = median(|| run_all(root, &tool.status));
+    let (small, dir) = first_commit(tool, "shards", write_shards);
+    let small_status = median_time(|_| run_all(dir.path(), &tool.status));
 
+    vec![
+        seconds(add),
+        seconds(status),
+        seconds(median(saves)),
+        size(median(grown) as usize),
+        seconds(previous),
+        seconds(small),
+        seconds(small_status),
+    ]
+}
+
+/// Times saving `target` in a new repository that `fill` has written it into, once per
+/// repetition, and returns the last repository for the rows measured in it.
+fn first_commit(tool: &Tool, target: &str, fill: impl Fn(&Path)) -> (f64, TempDir) {
+    let mut last: Option<TempDir> = None;
+    let times = repeat(|_| {
+        drop(last.take());
+        let dir = tempfile::tempdir().unwrap();
+        run_all(dir.path(), &tool.init);
+        fill(dir.path());
+        let time = timed(|| run_all(dir.path(), &(tool.save)(target)));
+        last = Some(dir);
+        time
+    });
+    (median(times), last.unwrap())
+}
+
+/// Writes new bytes over the middle of the checkpoint and saves it, returning how long the save
+/// took and how much the store grew.
+fn edit_and_save(tool: &Tool, root: &Path, mb: usize, n: usize) -> (f64, u64) {
     let before = stored(root, tool);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .open(root.join("model.bin"))
         .unwrap();
     file.seek(SeekFrom::Start((mb << 19) as u64)).unwrap();
-    file.write_all(&noise(EDIT, u64::MAX)).unwrap();
+    file.write_all(&noise(EDIT, u64::MAX - n as u64)).unwrap();
     drop(file);
-    let readd = timed(|| run_all(root, &(tool.save)("model.bin")));
-    let edit = stored(root, tool) - before;
-    let previous = timed(|| run_all(root, &tool.previous));
-    drop(dir);
+    let time = timed(|| run_all(root, &(tool.save)("model.bin")));
+    (time, stored(root, tool) - before)
+}
 
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    run_all(root, &tool.init);
+fn write_shards(root: &Path) {
     for i in 0..SMALL_FILES {
         let sub = root.join("shards").join(format!("{:02}", i % 100));
         fs::create_dir_all(&sub).unwrap();
@@ -159,18 +200,6 @@ fn measure(tool: &Tool, mb: usize) -> Vec<String> {
         )
         .unwrap();
     }
-    let small = timed(|| run_all(root, &(tool.save)("shards")));
-    let small_status = median(|| run_all(root, &tool.status));
-
-    vec![
-        seconds(add),
-        seconds(status),
-        seconds(readd),
-        size(edit as usize),
-        seconds(previous),
-        seconds(small),
-        seconds(small_status),
-    ]
 }
 
 fn run_all(dir: &Path, steps: &Steps) {
@@ -209,10 +238,17 @@ fn timed(f: impl FnOnce()) -> f64 {
     start.elapsed().as_secs_f64()
 }
 
-fn median(mut f: impl FnMut()) -> f64 {
-    let mut samples: Vec<f64> = (0..5).map(|_| timed(&mut f)).collect();
-    samples.sort_by(f64::total_cmp);
-    samples[2]
+fn median_time(mut f: impl FnMut(usize)) -> f64 {
+    median(repeat(|n| timed(|| f(n))))
+}
+
+fn repeat<T>(f: impl FnMut(usize) -> T) -> Vec<T> {
+    (0..REPEATS).map(f).collect()
+}
+
+fn median<T: PartialOrd + Copy>(mut samples: Vec<T>) -> T {
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    samples[samples.len() / 2]
 }
 
 fn seconds(s: f64) -> String {
