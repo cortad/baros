@@ -10,7 +10,7 @@ on:
         description: Size of the base model and the dataset in the workloads, in MiB
         default: "256"
       baseline:
-        description: A branch, a tag or a full commit id whose baros to measure beside this one, as "baros (baseline)"
+        description: A commit on main, as a branch, a tag cut from main or a full commit id, whose baros to measure beside this one as "baros (baseline)"
         default: ""
 
 permissions:
@@ -38,17 +38,20 @@ jobs:
         env:
           BASELINE: ${{ inputs.baseline }}
         run: |
-          git fetch --no-tags --depth 1 -- origin "$BASELINE"
-          git worktree add --detach "$RUNNER_TEMP/baseline" FETCH_HEAD
+          git fetch --no-tags --depth 1 origin -- "$BASELINE"
+          sha=$(git rev-parse FETCH_HEAD)
+          git fetch --no-tags --unshallow origin main
+          git merge-base --is-ancestor "$sha" FETCH_HEAD || { echo "baseline $sha is not on main" >&2; exit 1; }
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$sha"
           cargo build --release --locked --manifest-path "$RUNNER_TEMP/baseline/Cargo.toml" --target-dir "$RUNNER_TEMP/baseline-target"
           echo "BAROS_BASELINE=$RUNNER_TEMP/baseline-target/release/baros" >> "$GITHUB_ENV"
-          echo "BASELINE_DESCRIBED=$BASELINE at $(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_ENV"
+          echo "BASELINE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Describe the runner
         run: |
           {
             echo "$(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p'), $(free -g | awk '/^Mem:/ {print $2}') GiB of memory"
             echo "$(git --version), $(git lfs version | cut -d' ' -f1), DVC $(dvc --version)"
-            if [ -n "${BASELINE_DESCRIBED:-}" ]; then echo "baros (baseline) is $BASELINE_DESCRIBED"; fi
+            if [ -n "${BASELINE_SHA:-}" ]; then echo "baros (baseline) is main's $BASELINE_SHA"; fi
             echo "$(df -h --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ') free on the disk the benchmarks use"
             echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
