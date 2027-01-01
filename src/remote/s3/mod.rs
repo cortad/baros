@@ -1,4 +1,5 @@
 mod config;
+mod keys;
 mod sign;
 
 use std::thread;
@@ -11,7 +12,8 @@ use ureq::{Agent, Body};
 use super::Remote;
 use crate::object::MAX_OBJECT;
 use crate::repo::now_ms;
-use config::{Aws, Credentials, credentials, endpoint_host, env, profile_value};
+use config::{Aws, endpoint_host, env, profile_value};
+use keys::Keys;
 use sign::encode;
 
 /// A remote in an S3-compatible bucket: AWS S3, Cloudflare R2, MinIO and the rest that honour
@@ -26,13 +28,13 @@ pub struct Bucket {
     /// Where the repository lives inside the bucket, ending in `/` unless it is the root.
     prefix: String,
     region: String,
-    keys: Credentials,
+    keys: Keys,
 }
 
 impl Bucket {
-    /// Opens `bucket/optional/prefix`. The endpoint, region and keys come from the environment
-    /// variables the AWS tools read; the region can also come from the active profile in
-    /// `~/.aws/config`, and the keys from its static keys in `~/.aws/credentials`.
+    /// Opens `bucket/optional/prefix`. The endpoint and region come from the environment
+    /// variables the AWS tools read, and the region can also come from the active profile in
+    /// `~/.aws/config`. The keys come from wherever the AWS tools would find them.
     pub fn open(location: &str) -> Result<Bucket> {
         let (bucket, prefix) = location.split_once('/').unwrap_or((location, ""));
         let bucket_ok = (3..=63).contains(&bucket.len())
@@ -81,6 +83,7 @@ impl Bucket {
             .max_redirects(0)
             .build()
             .new_agent();
+        let keys = Keys::load(&region)?;
         Ok(Bucket {
             agent,
             scheme,
@@ -88,7 +91,7 @@ impl Bucket {
             base,
             prefix,
             region,
-            keys: credentials()?,
+            keys,
         })
     }
 
