@@ -152,6 +152,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "tens of MiB of input take hours under Miri")]
     fn chunk_sizes_stay_within_bounds() {
         let data = noise(64 * 1024 * 1024, 7);
         let sizes = lengths(&data);
@@ -167,6 +168,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "tens of MiB of input take hours under Miri")]
     fn an_insertion_moves_only_nearby_boundaries() {
         let before = noise(32 * 1024 * 1024, 11);
         let mut after = before.clone();
@@ -204,6 +206,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "tens of MiB of input take hours under Miri")]
     fn boundaries_do_not_depend_on_read_sizes() {
         struct Trickle<'a>(&'a [u8]);
         impl Read for Trickle<'_> {
