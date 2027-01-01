@@ -2,7 +2,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 
-use crate::RemoteAction;
+use crate::cli::RemoteAction;
 use crate::merge::{Side, current_branch};
 use crate::output::{count, size};
 use crate::remote::{self, Fetched};

@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 
-use crate::Command;
+use crate::cli::Command;
 use crate::merge::Merged;
 use crate::repo::Repo;
 use crate::worktree::Local;
