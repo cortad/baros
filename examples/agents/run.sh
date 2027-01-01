@@ -26,3 +26,4 @@ baros runs --sort loss
 best=$(baros runs --sort loss -n 1 | cut -d ' ' -f 1)
 baros merge "$best"
 baros log --oneline -n 2
+echo "the repository and the four working trees are in $(dirname "$PWD")"

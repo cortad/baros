@@ -128,7 +128,8 @@ cd ../wider
 With `-b`, the branch is new and starts at `HEAD`, or at a revision given
 after the path. Without `-b`, `baros worktree add <path> <branch>` checks
 out an existing branch, and any other revision is checked out with `HEAD`
-detached. With neither, the branch is named after the directory.
+detached. With neither, baros checks out the branch named after the
+directory, and creates it at `HEAD` if it doesn't exist.
 
 A branch can be checked out in only one working tree at a time. If you
 try to switch to a branch or delete one that another working tree has
@@ -142,7 +143,12 @@ any file baros doesn't track, including ignored files.
 
 In [examples/agents](examples/agents/run.sh), four agents train the same
 model at once, each on a branch of its own, and the run with the lowest
-loss is merged into `main`.
+loss is merged into `main`. To try it, put `baros` and `python3` on your
+`PATH` and run `sh examples/agents/run.sh`.
+
+If you move a working tree, the next baros command you run in it records
+where it is now. If you move the main working tree, the trees added to it
+stop working until it is back where it was.
 
 If a working tree sits inside another one, the outer one leaves it out of
 `status` and `add`. The same goes for any directory that holds a
@@ -371,9 +377,10 @@ baros runs
 baros runs main
 ```
 
-To rank runs by a metric, pass `--sort` with its name. The smallest value
-comes first, or the largest if the name starts with `-`. Runs that didn't
-report the metric come last.
+To rank runs by a metric, pass `--sort` with its name. Each run is ranked
+by the last value it reported. The smallest value comes first, or the
+largest if the name starts with `-`. Runs that didn't report the metric
+come last, and if no run reported it, baros says so.
 
 ```sh
 baros runs --sort loss -n 5

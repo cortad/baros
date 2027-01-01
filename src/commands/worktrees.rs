@@ -24,34 +24,49 @@ pub fn worktree(repo: &Repo, cwd: &Path, action: Option<WorktreeAction>) -> Resu
 }
 
 fn add(repo: &Repo, path: &Path, rev: Option<&str>, branch: Option<&str>) -> Result<()> {
-    if fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some()) || path.is_file() {
-        bail!("{} already exists and is not empty", path.display());
-    }
     let (added, target) = {
         let _lock = repo.lock()?;
+        if path.is_file() || fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some()) {
+            bail!("{} already exists and is not empty", path.display());
+        }
+        if absolute(path).starts_with(&repo.common) {
+            bail!(
+                "{} is inside the repository's own directory",
+                path.display()
+            );
+        }
         let (head, target, new) = choose(repo, path, rev, branch)?;
         fs::create_dir_all(path).with_context(|| format!("cannot create {}", path.display()))?;
-        let root = fs::canonicalize(path)?;
+        let added = repo.add_worktree(&fs::canonicalize(path)?, &head)?;
         if let (Head::Branch(name), true) = (&head, new) {
             repo.write_ref(&format!("refs/heads/{name}"), &target)?;
         }
-        (repo.add_worktree(&root, &head)?, target)
+        (added, target)
     };
-    let files = flatten(&added, &added.commit(&target)?.tree)?;
-    remote::fill(&added, &files)?;
-    // HEAD already names the target, so until the index is written every file looks staged for
-    // deletion. The directory was empty, so there is nothing to keep.
-    worktree::checkout(&added, &files, Local::Discard, || Ok(()))?;
+    let shown = clean(&added.root.display().to_string());
+    fill(&added, &target).with_context(|| {
+        format!(
+            "the working tree at {shown} was left unfinished; `baros worktree remove --force {shown}` takes it away"
+        )
+    })?;
     let place = match added.head()? {
         Head::Branch(name) => format!("on branch {name}"),
         Head::Detached(_) => "with HEAD detached".to_owned(),
     };
     eprintln!(
-        "made a working tree at {} {place}, at {}",
-        clean(&added.root.display().to_string()),
+        "made a working tree at {shown} {place}, at {}",
         target.short()
     );
     Ok(())
+}
+
+/// Writes the files of `target` into a new working tree. HEAD already names the target, so
+/// until the index is written every file looks staged for deletion; the directory was empty,
+/// so there is nothing to keep.
+fn fill(added: &Repo, target: &Id) -> Result<()> {
+    let files = flatten(added, &added.commit(target)?.tree)?;
+    remote::fill(added, &files)?;
+    worktree::checkout(added, &files, Local::Discard, || Ok(()))
 }
 
 /// What a new working tree checks out, as git decides it: a branch made with `-b`, the branch
@@ -127,7 +142,7 @@ fn list(repo: &Repo) -> Result<()> {
         let gone = if tree.root.exists() {
             ""
         } else {
-            "  gone; `baros worktree remove` forgets it"
+            "  not found; if it was moved, run any baros command in it, and if it was deleted, `baros worktree remove` forgets it"
         };
         println!("{root:<width$}  {at}{gone}");
     }

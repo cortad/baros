@@ -3,8 +3,8 @@
 //! can each work on a branch of their own at the same time.
 
 use std::ffi::OsStr;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 
 use super::{DIR, Head, Repo, read_head};
 use crate::fs::write_atomic_in;
+use crate::lock::Lock;
 use crate::store::Store;
 
 const WORKTREES: &str = "worktrees";
@@ -33,7 +34,7 @@ impl Worktree {
             )
         } else {
             format!(
-                "{branch} is checked out in {root}, which no longer exists; `baros worktree remove {root}` releases it"
+                "{branch} is checked out in {root}, which is not there any more. If that working tree was moved, run any baros command in it and it records where it is now; if it was deleted, `baros worktree remove {root}` releases {branch}"
             )
         }
     }
@@ -79,20 +80,24 @@ impl Repo {
 
     /// Makes the empty directory `root` a working tree of this repository with HEAD at `head`,
     /// leaving its files for a checkout to write. Callers hold [`Repo::lock`], so that no other
-    /// working tree takes the same branch meanwhile.
+    /// working tree takes the same branch or directory meanwhile. The marker is created only
+    /// if none is there, so an add from another repository cannot take the directory over.
     pub fn add_worktree(&self, root: &Path, head: &Head) -> Result<Repo> {
         let dir = self.claim_dir(root)?;
-        write_atomic_in(&dir.join("root"), &line(root), true)?;
         let added = Repo {
             root: root.to_owned(),
             dir,
             common: self.common.clone(),
             store: Store::new(self.common.join("objects")),
         };
-        added.set_head(head)?;
-        write_atomic_in(&root.join(DIR), &line(&added.dir), true)
-            .with_context(|| format!("cannot write {}", root.join(DIR).display()))?;
-        Ok(added)
+        let made = write_atomic_in(&added.dir.join("root"), &line(root), true)
+            .map_err(anyhow::Error::from)
+            .and_then(|()| added.set_head(head))
+            .and_then(|()| create_marker(root, &added.dir));
+        if made.is_err() {
+            let _ = fs::remove_dir_all(&added.dir);
+        }
+        made.map(|()| added)
     }
 
     /// Creates the directory for a new working tree's HEAD and index, named after its root and
@@ -133,8 +138,24 @@ impl Repo {
     }
 }
 
+/// Writes the `.baros` file that makes `root` a working tree of the repository `dir` belongs to,
+/// failing if the directory already has one.
+fn create_marker(root: &Path, dir: &Path) -> Result<()> {
+    let path = root.join(DIR);
+    let mut file = File::options()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .with_context(|| format!("cannot create {}", path.display()))?;
+    file.write_all(&line(dir))?;
+    file.sync_all()?;
+    File::open(root)?.sync_all()?;
+    Ok(())
+}
+
 /// Opens a working tree made with `baros worktree add`, whose `.baros` is a file naming its own
-/// directory inside the repository it shares.
+/// directory inside the repository it shares. A working tree that was moved records where it
+/// is now, so that the others stop taking it for gone.
 pub(super) fn open(root: &Path, marker: &Path) -> Result<Repo> {
     let dir = read_path(marker)?;
     let common = dir
@@ -150,6 +171,10 @@ pub(super) fn open(root: &Path, marker: &Path) -> Result<Repo> {
             )
         })?
         .to_owned();
+    if read_path(&dir.join("root"))? != root {
+        let _lock = Lock::acquire(&common.join("lock"))?;
+        write_atomic_in(&dir.join("root"), &line(root), true)?;
+    }
     Ok(Repo {
         root: root.to_owned(),
         store: Store::new(common.join("objects")),

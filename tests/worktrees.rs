@@ -125,9 +125,9 @@ fn a_deleted_working_tree_is_forgotten_and_releases_its_branch() {
     ok(&r.root, &["worktree", "add", "../agent-1", "-b", "trial"]);
     fs::remove_dir_all(&agent).unwrap();
 
-    assert!(ok(&r.root, &["worktree", "list"]).contains("gone"));
+    assert!(ok(&r.root, &["worktree", "list"]).contains("not found"));
     let gone = fails(&r.root, &["switch", "trial"]);
-    assert!(gone.contains("no longer exists"), "{gone}");
+    assert!(gone.contains("if it was deleted"), "{gone}");
     let said = said(&r.root, &["worktree", "remove", "../agent-1"]);
     assert!(said.contains("which was gone"), "{said}");
     ok(&r.root, &["switch", "trial"]);
@@ -213,4 +213,62 @@ fn agents_work_in_parallel_working_trees() {
         fs::read_to_string(r.root.join("train.py")).unwrap(),
         "lr = 0e-5\n"
     );
+}
+
+#[test]
+fn agents_adding_the_same_directory_at_once_get_it_once() {
+    let r = committed();
+    let adds: Vec<_> = (0..6)
+        .map(|i| {
+            let main = r.root.clone();
+            std::thread::spawn(move || {
+                baros(
+                    &main,
+                    &["worktree", "add", "../shared", "-b", &format!("agent-{i}")],
+                )
+            })
+        })
+        .collect();
+    let outcomes: Vec<_> = adds.into_iter().map(|a| a.join().unwrap()).collect();
+    assert_eq!(outcomes.iter().filter(|o| o.status.success()).count(), 1);
+    for failed in outcomes.iter().filter(|o| !o.status.success()) {
+        let said = String::from_utf8_lossy(&failed.stderr);
+        assert!(said.contains("already exists and is not empty"), "{said}");
+    }
+    assert_eq!(ok(&r.root, &["worktree", "list"]).lines().count(), 2);
+    assert!(ok(&r.root.with_file_name("shared"), &["status", "-s"]).is_empty());
+}
+
+#[test]
+fn a_moved_working_tree_records_where_it_is_now() {
+    let r = committed();
+    ok(&r.root, &["worktree", "add", "../agent-1", "-b", "trial"]);
+    let moved = r.root.with_file_name("agent-x");
+    fs::rename(r.root.with_file_name("agent-1"), &moved).unwrap();
+    assert!(ok(&r.root, &["worktree", "list"]).contains("not found; if it was moved"));
+    let taken = fails(&r.root, &["switch", "trial"]);
+    assert!(taken.contains("If that working tree was moved"), "{taken}");
+
+    assert!(ok(&moved, &["status", "-s"]).is_empty());
+    let list = ok(&r.root, &["worktree", "list"]);
+    assert!(
+        list.contains("agent-x") && !list.contains("not found"),
+        "{list}"
+    );
+    assert!(fails(&r.root, &["switch", "trial"]).contains("trial is checked out in"));
+}
+
+#[test]
+fn a_working_tree_cannot_go_inside_the_repository() {
+    let r = committed();
+    let inside = fails(
+        &r.root,
+        &["worktree", "add", ".baros/refs/heads/x", "-b", "y"],
+    );
+    assert!(
+        inside.contains("inside the repository's own directory"),
+        "{inside}"
+    );
+    assert!(!r.root.join(".baros/refs/heads/x").exists());
+    assert!(ok(&r.root, &["branch"]).contains("main"));
 }
