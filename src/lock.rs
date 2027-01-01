@@ -35,7 +35,8 @@ impl Lock {
         let file = open(path)?;
         if !try_within(&file, path, MOMENT)? {
             waiting();
-            file.lock().with_context(|| format!("cannot lock {}", path.display()))?;
+            file.lock()
+                .with_context(|| format!("cannot lock {}", path.display()))?;
         }
         Ok(Lock { _file: file })
     }
