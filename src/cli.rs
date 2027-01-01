@@ -160,8 +160,9 @@ pub enum Command {
         #[arg(long, value_name = "metric", allow_hyphen_values = true)]
         sort: Option<String>,
         /// Delete these runs from this repository; a copy already pushed stays on the remote,
-        /// and the next fetch brings it back. A run whose outputs a branch, tag or other run
-        /// reaches is kept while a remote lacks its uncommitted edits
+        /// and the next fetch brings it back. A run with uncommitted edits is kept while a
+        /// branch, tag or other run reaches its outputs, since the run is what keeps a push of
+        /// that ref from sending them
         #[arg(short, long, value_name = "run", num_args = 1.., conflicts_with_all = ["rev", "sort"])]
         delete: Vec<String>,
     },
@@ -198,7 +199,8 @@ pub enum Command {
     /// uncommitted edits, go without their content, which stays on this machine unless the run
     /// is named with --with-edits. A push that would send it anyway, through a branch, a tag or
     /// a run that reaches the run's outputs, stops and names the files. Edits this repository
-    /// does not hold, as in a run fetched without them, are never sent.
+    /// does not hold, as in a run fetched without them, are never sent. Both hold only while
+    /// the run is here, so `runs --delete` keeps it while such a ref is.
     ///
     /// The remote still receives each edited file's name, size and content hash. A short or
     /// guessable value, such as a password or a flag, can be recovered from the hash by trying

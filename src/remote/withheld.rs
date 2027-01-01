@@ -4,10 +4,10 @@
 
 use std::collections::HashSet;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 
+use super::Remote;
 use super::graph::{Node, TRANSFERS, object_key};
-use super::{Remote, missing_hint, open, url};
 use crate::compare::all_runs;
 use crate::edits::{edits, stayed};
 use crate::history::{is_ancestor, reachable};
@@ -65,14 +65,16 @@ impl Root {
 /// Refuses a push when one of `roots` reaches the outputs of a run that is not `shared` and
 /// whose edits, as this repository holds them, the remote lacks. An outputs commit holds every
 /// file its run ran on, so sending it would send the edits a push otherwise keeps. Outputs
-/// `known` to the remote are no concern. Returns the edits in the outputs reached that this
-/// repository does not hold, which no push from here can send.
+/// `known` to the remote are no concern. `again` is the command that repeats this push, for the
+/// hint. Returns the edits in the outputs reached that this repository does not hold, which no
+/// push from here can send.
 pub(super) fn refuse_reached(
     repo: &Repo,
     remote: &dyn Remote,
     roots: &[(Root, Id)],
     known: &HashSet<Id>,
     shared: &HashSet<String>,
+    again: &str,
 ) -> Result<HashSet<Id>> {
     let reached = reachable(repo, roots.iter().map(|(_, id)| *id))?;
     let mut unheld = HashSet::new();
@@ -90,7 +92,7 @@ pub(super) fn refuse_reached(
         if !missing.is_empty() {
             let root = reaching(repo, roots, &output)?;
             bail!(
-                "{} reaches the outputs of run {}, which hold its uncommitted edits to {}; a push keeps those on this machine, so check them and send them with `baros push --with-edits {}`, or {}",
+                "{} reaches the outputs of run {}, which hold its uncommitted edits to {}; a push keeps those on this machine, so check them and send them with `{again} --with-edits {}`, or {}",
                 root.name(),
                 run.id,
                 paths(&missing),
@@ -111,42 +113,37 @@ fn reaching<'a>(repo: &Repo, roots: &'a [(Root, Id)], commit: &Id) -> Result<&'a
     Ok(&roots[0].0)
 }
 
-/// Refuses to delete `run` while a branch, a tag or the version of a run not in `deleting`
-/// reaches its outputs and some remote lacks the edits this repository holds of it. A push
-/// finds those edits through the run, so once the run is gone, a push of that ref sends them.
+/// Refuses to delete `run` while it has uncommitted edits and a branch, a tag or the version of
+/// a run not in `deleting` reaches its outputs. A push finds those edits through the run, so
+/// once the run is gone, a push of that ref to any remote sends them. Whether some remote
+/// already has them does not matter: `--with-edits` consents for one remote, and the edits of
+/// a run fetched without them can still be brought from the remote that has them.
 pub fn refuse_delete(repo: &Repo, run: &Run, deleting: &[String]) -> Result<()> {
     let Some(output) = run.output else {
         return Ok(());
     };
+    let files = edits(repo, run)?;
+    if files.is_empty() {
+        return Ok(());
+    }
     let mut reaching = Vec::new();
     for (root, id) in local_roots(repo, deleting)? {
         if is_ancestor(repo, &output, &id)? {
             reaching.push(root);
         }
     }
-    if reaching.is_empty() {
-        return Ok(());
-    }
-    let (held, _) = held_here(repo, edits(repo, run)?);
-    let Some((remote, missing)) = unsent(repo, held)? else {
-        return Ok(());
-    };
     let names: Vec<String> = reaching.iter().map(Root::name).collect();
+    let (verb, them, while_here) = match &names[..] {
+        [] => return Ok(()),
+        [one] => ("reaches", one.clone(), format!("{one} is")),
+        _ => ("reach", "them".to_owned(), "they are".to_owned()),
+    };
     let removals: Vec<String> = reaching.iter().map(Root::removal).collect();
-    let (verb, them) = match reaching.len() {
-        1 => ("reaches", "it"),
-        _ => ("reach", "them"),
-    };
-    let push = match &remote {
-        Some(name) => format!("baros push {name}"),
-        None => "baros push".to_owned(),
-    };
     bail!(
-        "{} {verb} the outputs of run {}, which hold its uncommitted edits to {}; once the run is deleted, a push of {them} sends those edits. Send them first with `{push} --with-edits {}`, or delete {them} first with {}. Nothing was deleted",
+        "{} {verb} the outputs of run {}, which hold its uncommitted edits to {}. The run is what keeps a push of {them} from sending those edits, so it stays while {while_here} here. Delete {them} first with {}. Nothing was deleted",
         names.join(", "),
         run.id,
-        paths(&missing),
-        run.id,
+        paths(&files),
         removals.join(" and ")
     )
 }
@@ -171,30 +168,6 @@ fn local_roots(repo: &Repo, skip: &[String]) -> Result<Vec<(Root, Id)>> {
         }
     }
     Ok(roots)
-}
-
-/// The first remote, origin first, that lacks some of `files`, with those it lacks. With no
-/// remote configured, every file counts as unsent, since one can be added later.
-fn unsent(repo: &Repo, files: Snapshot) -> Result<Option<(Option<String>, Snapshot)>> {
-    if files.is_empty() {
-        return Ok(None);
-    }
-    let config = repo.config()?;
-    let mut names = config.names("remote", "url");
-    if names.is_empty() {
-        return Ok(Some((None, files)));
-    }
-    names.sort_by_key(|n| *n != "origin");
-    for name in names {
-        let location = url(repo, name)?;
-        let remote = open(&location, missing_hint(&location))
-            .with_context(|| format!("cannot check whether {name} has the run's edits"))?;
-        let missing = lacking(remote.as_ref(), files.clone())?;
-        if !missing.is_empty() {
-            return Ok(Some((Some(name.to_owned()), missing)));
-        }
-    }
-    Ok(None)
 }
 
 /// `files` split into those whose content is stored here and those whose content is not.

@@ -296,9 +296,11 @@ run started from them would send the edits along with the rest of the
 outputs commit. In that case the push stops and names the run, the
 files and the tag, branch or run that reaches them. Check the files, then
 name the run with `--with-edits`, or delete the tag or run, or push
-another branch. Deleting a run with `baros runs --delete` stops the same
-way while a tag, a branch or another run reaches its outputs and a remote
-lacks its edits.
+another branch. The run is what lets a push see that the outputs commit
+holds edits, so `baros runs --delete` keeps a run with uncommitted edits
+while a tag, a branch or another run reaches its outputs, even after
+`--with-edits` sent them to one remote. Delete that tag, branch or run
+first.
 
 The remote still receives the name, size and content hash of each edited
 file. Anyone who can read the remote can test guesses against the hash,

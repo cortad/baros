@@ -32,6 +32,9 @@ pub struct Pushed {
     pub elsewhere: Vec<String>,
     /// Each run named with `--with-edits`, with the paths of the edits this push sent.
     pub shared: Vec<(String, Vec<String>)>,
+    /// The command that repeats this push: the remote it went to, and the branch when one was
+    /// named, so a hint to add `--with-edits` sends the edits where this push went.
+    pub again: String,
 }
 
 /// Sends a branch, with every run and tag the remote lacks. Objects go first and refs last, so
@@ -48,6 +51,10 @@ pub fn push(
     let name = named(repo, remote_name)?;
     let location = url(repo, &name)?;
     let remote = open(&location, missing_hint(&location))?;
+    let again = match branch {
+        Some(branch) => format!("baros push {name} {branch}"),
+        None => format!("baros push {name}"),
+    };
     let branch = match (branch, repo.head()?) {
         (Some(branch), _) => branch.to_owned(),
         (None, Head::Branch(branch)) => branch,
@@ -108,7 +115,7 @@ pub fn push(
             roots.push((Root::Version(run.id.clone()), version));
         }
     }
-    let unheld = refuse_reached(repo, remote.as_ref(), &roots, &known, &shared)?;
+    let unheld = refuse_reached(repo, remote.as_ref(), &roots, &known, &shared, &again)?;
 
     let commits: Vec<(Id, Node)> = roots.iter().map(|(_, id)| (*id, Node::Commit)).collect();
     let mut send = HashSet::new();
@@ -201,6 +208,7 @@ pub fn push(
         kept,
         elsewhere,
         shared,
+        again,
     })
 }
 

@@ -39,7 +39,7 @@ fn only_the_runs_named_send_their_edits() {
     let pushed = said(&ana, &["push"]);
     for run in [&first, &second] {
         let kept = format!(
-            "kept run {run}'s uncommitted edits to config.yaml on this machine; `baros push --with-edits {run}` sends them"
+            "kept run {run}'s uncommitted edits to config.yaml on this machine; `baros push origin --with-edits {run}` sends them"
         );
         assert!(pushed.contains(&kept), "{pushed}");
     }
@@ -73,25 +73,25 @@ fn only_the_runs_named_send_their_edits() {
 
 #[test]
 fn a_tag_or_branch_at_a_runs_outputs_stops_the_push() {
-    let (_dir, ana, _bo, shared) = remote_pair();
+    let (dir, ana, _bo, shared) = remote_pair();
     let shared = Path::new(&shared);
     let run = run_with_token(&ana, &token("a"));
     let refusal = format!(
         "reaches the outputs of run {run}, which hold its uncommitted edits to config.yaml"
     );
-    let remedy = format!("`baros push --with-edits {run}`");
 
     ok(&ana, &["tag", "best", &run]);
     let err = fails(&ana, &["push"]);
     assert!(err.contains(&format!("tag best {refusal}")), "{err}");
+    let remedy = format!("`baros push origin --with-edits {run}`");
     let untag = "or delete it with `baros tag -d best`";
     assert!(err.contains(&remedy) && err.contains(untag), "{err}");
 
     let err = fails(&ana, &["runs", "--delete", &run]);
     assert!(err.contains(&format!("tag best {refusal}")), "{err}");
-    let send = format!("`baros push origin --with-edits {run}`");
+    let untag = "Delete tag best first with `baros tag -d best`";
     assert!(
-        err.contains(&send) && err.contains("first with `baros tag -d best`"),
+        err.contains(untag) && !err.contains("--with-edits"),
         "{err}"
     );
     assert!(ok(&ana, &["runs"]).contains(&run));
@@ -102,12 +102,28 @@ fn a_tag_or_branch_at_a_runs_outputs_stops_the_push() {
     ok(&ana, &["switch", "-c", "keep"]);
     let err = fails(&ana, &["push", "origin", "keep"]);
     assert!(err.contains(&format!("branch keep {refusal}")), "{err}");
+    let remedy = format!("`baros push origin keep --with-edits {run}`");
+    assert!(err.contains(&remedy), "{err}");
     assert!(err.contains("or push another branch"), "{err}");
     assert_eq!(objects_holding(shared, token("a").as_bytes()), 0);
 
     ok(&ana, &["push", "origin", "keep", "--with-edits", &run]);
     assert!(objects_holding(shared, token("a").as_bytes()) > 0);
-    ok(&ana, &["runs", "--delete", &run]);
+    let err = fails(&ana, &["runs", "--delete", &run]);
+    assert!(err.contains(&format!("branch keep {refusal}")), "{err}");
+    let unbranch = "Delete branch keep first with `baros branch -d keep`";
+    assert!(err.contains(unbranch), "{err}");
+
+    let mirror = dir.path().join("mirror").display().to_string();
+    ok(&ana, &["remote", "add", "mirror", &mirror]);
+    let pushed = said(&ana, &["push", "mirror", "main"]);
+    let kept = format!("`baros push mirror main --with-edits {run}` sends them");
+    assert!(pushed.contains(&kept), "{pushed}");
+    let err = fails(&ana, &["push", "mirror", "keep"]);
+    let remedy = format!("`baros push mirror keep --with-edits {run}`");
+    assert!(err.contains(&remedy), "{err}");
+    let mirror = Path::new(&mirror);
+    assert_eq!(objects_holding(mirror, token("a").as_bytes()), 0);
 }
 
 #[test]
@@ -148,7 +164,12 @@ fn a_teammate_passes_on_a_fetched_run_without_its_edits() {
     );
     let other = Path::new(&other);
     assert_eq!(objects_holding(other, token("a").as_bytes()), 0);
-    ok(&bo, &["runs", "--delete", &run]);
+
+    ok(&ana, &["push", "--with-edits", &run]);
+    let err = fails(&bo, &["runs", "--delete", &run]);
+    let refusal = format!("tag best reaches the outputs of run {run}");
+    assert!(err.contains(&refusal), "{err}");
+    assert!(ok(&bo, &["runs"]).contains(&run));
 }
 
 #[test]

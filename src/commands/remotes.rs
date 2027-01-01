@@ -87,8 +87,9 @@ pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>, share: &[Stri
     }
     for (run, paths) in &pushed.kept {
         eprintln!(
-            "kept run {run}'s uncommitted edits to {} on this machine; `baros push --with-edits {run}` sends them",
-            clean(&paths.join(", "))
+            "kept run {run}'s uncommitted edits to {} on this machine; `{} --with-edits {run}` sends them",
+            clean(&paths.join(", ")),
+            pushed.again
         );
     }
     for line in &pushed.elsewhere {
