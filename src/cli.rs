@@ -201,7 +201,7 @@ pub enum Command {
         /// The remote; origin, or the only one, when left out
         remote: Option<String>,
     },
-    /// Fetch, then merge the remote's version of the current branch
+    /// Fetch, then merge a branch of the remote, the current branch's namesake when left out
     Pull {
         /// The remote; origin, or the only one, when left out
         remote: Option<String>,

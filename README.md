@@ -67,8 +67,9 @@ baros commit -m "Add training script and dataset"
 
 baros records the author of each commit as `user.name` and `user.email` from
 `baros config`, or from git's configuration if those are not set, or else your
-login name. The author is not verified. To choose them, set them once in each
-repository after `baros init`. See [Author information](#author-information).
+login name with no email address, and baros says so when it does. The author
+is not verified. To choose them, set them once in each repository after
+`baros init`. See [Author information](#author-information).
 
 ```sh
 baros config user.name "Your Name"
@@ -225,7 +226,10 @@ it points to.
 baros reads your name and email address from `BAROS_AUTHOR_NAME` and
 `BAROS_AUTHOR_EMAIL`, falling back to `user.name` and `user.email` in the
 repository's configuration, then to your `git` configuration, and then to
-your login name with no email address.
+your login name with no email address. When it uses your login name,
+`commit`, `merge`, `pull` and `run` print a line on stderr naming it, with
+the commands to set your own, before writing anything. `run` prints it
+before its command starts.
 
 The email address always comes from the same place as the name, so
 `BAROS_AUTHOR_EMAIL` is read only when `BAROS_AUTHOR_NAME` is set.
@@ -557,7 +561,8 @@ or if one name is nested under the other, `fetch` skips the conflicting
 reference and prints a warning naming the other one. For example,
 `trial` conflicts with both `Trial` and `trial/one`.
 
-`pull` stops if `fetch` skipped the reference for the current branch.
+`pull` stops if `fetch` skipped the reference for the branch it brings in:
+the one named after the remote, or else the current branch.
 `clone` fails if it skipped the remote's `main`.
 
 You can also fetch from one remote and push to another without checking

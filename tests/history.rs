@@ -390,22 +390,46 @@ fn log_follows_one_model_through_the_history() {
 #[test]
 fn a_first_commit_needs_no_configured_name() {
     let r = repo();
-    let commit_as = |file: &str, user: &str, logname: &str| {
-        fs::write(r.root.join(file), file).unwrap();
-        ok(&r.root, &["add", file]);
-        let out = command(&r.root, &["commit", "-m", file])
-            .env_remove("BAROS_AUTHOR_NAME")
+    let unconfigured = |args: &[&str], user: &str, logname: &str| {
+        let mut cmd = command(&r.root, args);
+        cmd.env_remove("BAROS_AUTHOR_NAME")
             .env_remove("BAROS_AUTHOR_EMAIL")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("USER", user)
-            .env("LOGNAME", logname)
+            .env("LOGNAME", logname);
+        cmd
+    };
+    let commit_as = |file: &str, user: &str, logname: &str| {
+        fs::write(r.root.join(file), file).unwrap();
+        ok(&r.root, &["add", file]);
+        let out = unconfigured(&["commit", "-m", file], user, logname)
             .output()
             .unwrap();
         assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
     };
-    commit_as("a.txt", "ana", "root");
+    let notice = |name: &str| format!("recording the author as {name}, your login name");
+
+    let err = commit_as("a.txt", "ana", "root");
     assert!(ok(&r.root, &["show"]).contains("\nAuthor: ana\n"));
-    commit_as("b.txt", "", "bo");
+    assert_eq!(err.matches(&notice("ana")).count(), 1, "{err}");
+    assert!(err.contains("baros config user.name"), "{err}");
+    assert!(err.contains("baros config user.email"), "{err}");
+
+    let err = commit_as("b.txt", " ", "bo");
     assert!(ok(&r.root, &["show"]).contains("\nAuthor: bo\n"));
+    assert!(err.contains(&notice("bo")), "{err}");
+
+    fs::write(r.root.join("c.txt"), "c").unwrap();
+    ok(&r.root, &["add", "c.txt"]);
+    let err = said(&r.root, &["commit", "-m", "c"]);
+    assert!(!err.contains("login name"), "{err}");
+
+    let train = ["run", "--", "sh", "-c", "echo training >&2"];
+    let out = unconfigured(&train, "ana", "").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let err = String::from_utf8(out.stderr).unwrap();
+    let order = err.find(&notice("ana")).zip(err.find("training"));
+    assert!(matches!(order, Some((n, t)) if n < t), "{err}");
 }
