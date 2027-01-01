@@ -1,0 +1,202 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+
+mod refs;
+mod resolve;
+
+pub use refs::{check_ref_name, clashes};
+
+use crate::config::Config;
+use crate::fs::write_atomic_in;
+use crate::id::Id;
+use crate::lock::Lock;
+use crate::object::{Commit, Run, Signature, Tree, check_run_id};
+use crate::store::Store;
+
+pub const DIR: &str = ".baros";
+
+pub struct Repo {
+    /// The working tree.
+    pub root: PathBuf,
+    /// The repository itself, `.baros` inside the working tree.
+    pub dir: PathBuf,
+    pub store: Store,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Head {
+    Branch(String),
+    Detached(Id),
+}
+
+impl Repo {
+    /// Creates a repository in `root`, or finishes one an interrupted `init` left without its
+    /// HEAD. A `.baros` holding anything `init` does not make, such as a config, came from
+    /// elsewhere and is left alone.
+    pub fn init(root: &Path) -> Result<Repo> {
+        let dir = root.join(DIR);
+        if dir.join("HEAD").is_file() {
+            bail!("{} already holds a baros repository", root.display());
+        }
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries {
+                let name = entry?.file_name();
+                if !matches!(name.to_str(), Some("objects" | "refs" | "runs")) {
+                    bail!(
+                        "{} holds a {DIR} that `baros init` did not make, with {} in it; remove it to start again",
+                        root.display(),
+                        name.to_string_lossy()
+                    );
+                }
+            }
+        }
+        for sub in ["objects", "refs/heads", "refs/tags", "refs/runs", "runs"] {
+            fs::create_dir_all(dir.join(sub))
+                .with_context(|| format!("cannot create {}", dir.display()))?;
+        }
+        let repo = Repo::at(root.to_owned());
+        repo.set_head(&Head::Branch("main".into()))?;
+        Ok(repo)
+    }
+
+    /// Finds the repository that holds `start`, searching upwards like git does.
+    pub fn discover(start: &Path) -> Result<Repo> {
+        let start =
+            fs::canonicalize(start).with_context(|| format!("cannot open {}", start.display()))?;
+        let mut root = start.as_path();
+        loop {
+            if root.join(DIR).join("HEAD").is_file() {
+                return Ok(Repo::at(root.to_owned()));
+            }
+            root = match root.parent() {
+                Some(parent) => parent,
+                None => bail!("not inside a baros repository (run `baros init` to create one)"),
+            };
+        }
+    }
+
+    fn at(root: PathBuf) -> Repo {
+        let dir = root.join(DIR);
+        let store = Store::new(dir.join("objects"));
+        Repo { root, dir, store }
+    }
+
+    /// Serializes every change to refs, HEAD and the index. Writers hold it for milliseconds:
+    /// hashing and storing objects happens before it is taken.
+    pub fn lock(&self) -> Result<Lock> {
+        Lock::acquire(&self.dir.join("lock"))
+    }
+
+    /// Serializes the commands that read or write the files of the working tree as a whole, so
+    /// that a checkout and an `add` never see each other half done. It is taken before
+    /// [`Repo::lock`], never while holding it.
+    pub fn lock_worktree(&self) -> Result<Lock> {
+        Lock::acquire(&self.dir.join("worktree.lock"))
+    }
+
+    pub fn head(&self) -> Result<Head> {
+        let text = fs::read_to_string(self.dir.join("HEAD")).context("cannot read HEAD")?;
+        let text = text.trim_end();
+        if let Some(branch) = text.strip_prefix("ref: refs/heads/") {
+            return Ok(Head::Branch(branch.to_owned()));
+        }
+        Id::parse(text)
+            .map(Head::Detached)
+            .context("HEAD is corrupt")
+    }
+
+    pub fn set_head(&self, head: &Head) -> Result<()> {
+        let text = match head {
+            Head::Branch(branch) => format!("ref: refs/heads/{branch}\n"),
+            Head::Detached(id) => format!("{id}\n"),
+        };
+        self.store.persist()?;
+        write_atomic_in(&self.dir.join("HEAD"), text.as_bytes(), true).context("cannot update HEAD")
+    }
+
+    pub fn head_commit(&self) -> Result<Option<Id>> {
+        match self.head()? {
+            Head::Branch(branch) => self.read_ref(&format!("refs/heads/{branch}")),
+            Head::Detached(id) => Ok(Some(id)),
+        }
+    }
+
+    pub fn commit(&self, id: &Id) -> Result<Commit> {
+        Commit::decode(&self.store.read(id)?)
+            .with_context(|| format!("{} is not a commit", id.short()))
+    }
+
+    pub fn tree(&self, id: &Id) -> Result<Tree> {
+        Tree::decode(&self.store.read(id)?).with_context(|| format!("{} is not a tree", id.short()))
+    }
+
+    pub fn run(&self, name: &str) -> Result<Run> {
+        check_run_id(name)?;
+        let id = self
+            .read_ref(&format!("refs/runs/{name}"))?
+            .with_context(|| format!("no run named {name} (see `baros runs`)"))?;
+        Run::decode(&self.store.read(&id)?).with_context(|| format!("run {name} is corrupt"))
+    }
+
+    pub fn config(&self) -> Result<Config> {
+        Config::load(&self.dir.join("config"))
+    }
+
+    /// Who is writing: `BAROS_AUTHOR_NAME` and `BAROS_AUTHOR_EMAIL`, then this repository's
+    /// `user.name` and `user.email`, then git's, so most people never configure anything.
+    pub fn signature(&self) -> Result<Signature> {
+        let config = self.config()?;
+        let env = std::env::var("BAROS_AUTHOR_NAME").ok().map(|name| {
+            (
+                name,
+                std::env::var("BAROS_AUTHOR_EMAIL").unwrap_or_default(),
+            )
+        });
+        let own = || {
+            config.get("user.name").map(|n| {
+                (
+                    n.to_owned(),
+                    config.get("user.email").unwrap_or("").to_owned(),
+                )
+            })
+        };
+        let git =
+            || git_config("user.name").map(|n| (n, git_config("user.email").unwrap_or_default()));
+        let (name, email) = env
+            .or_else(own)
+            .or_else(git)
+            .filter(|(name, _)| !name.is_empty())
+            .context("set your name with `baros config user.name \"Your Name\"`")?;
+        if [&name, &email]
+            .iter()
+            .any(|v| v.contains(['<', '>']) || v.chars().any(char::is_control))
+        {
+            bail!("author names and emails cannot contain control characters or angle brackets");
+        }
+        Ok(Signature {
+            name,
+            email,
+            time: now_ms() / 1000,
+        })
+    }
+}
+
+fn git_config(key: &str) -> Option<String> {
+    let out = Command::new("git")
+        .args(["config", "--get", key])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}

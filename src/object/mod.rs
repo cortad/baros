@@ -1,0 +1,333 @@
+//! The text formats of structured objects. Chunks are raw bytes; everything else is UTF-8 that
+//! starts with a line naming its kind. Objects can arrive from a shared remote, so decoding
+//! checks every field and refuses anything it did not write itself.
+
+use std::fmt::Write;
+
+use anyhow::{Context, Result, bail};
+
+use crate::id::Id;
+
+mod check;
+mod run;
+
+pub use check::{check_metric_name, check_name, check_run_id, check_text};
+pub use run::{Outcome, Run};
+
+/// The largest object baros writes, with room to spare: chunks stop at 4 MiB and a chunk list
+/// takes about 76 bytes per MiB of its file. Anything larger from a remote is refused.
+pub const MAX_OBJECT: u64 = 64 << 20;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// A file whose content is a single chunk.
+    Blob,
+    /// A file whose content is the chunks of a list, in order.
+    List,
+    Tree,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Blob => "blob",
+            Kind::List => "list",
+            Kind::Tree => "tree",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Kind> {
+        Ok(match s {
+            "blob" => Kind::Blob,
+            "list" => Kind::List,
+            "tree" => Kind::Tree,
+            _ => bail!("unknown entry kind {s:?}"),
+        })
+    }
+}
+
+/// Where a file's bytes live and how many there are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FileRef {
+    pub kind: Kind,
+    pub id: Id,
+    pub size: u64,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Entry {
+    pub name: String,
+    pub exec: bool,
+    pub content: FileRef,
+}
+
+#[derive(Default, Clone, PartialEq, Eq, Debug)]
+pub struct Tree {
+    pub entries: Vec<Entry>,
+}
+
+impl Tree {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = String::from("tree\n");
+        for e in &self.entries {
+            let flag = if e.exec { 'x' } else { '-' };
+            let c = &e.content;
+            writeln!(
+                out,
+                "{flag} {} {} {} {}",
+                c.kind.as_str(),
+                c.id,
+                c.size,
+                e.name
+            )
+            .unwrap();
+        }
+        out.into_bytes()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Tree> {
+        let mut lines = body(bytes, "tree")?;
+        let mut entries: Vec<Entry> = Vec::new();
+        for line in lines.by_ref() {
+            let mut fields = line.splitn(5, ' ');
+            let (Some(flag), Some(kind), Some(id), Some(size), Some(name)) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                bail!("malformed tree entry {line:?}");
+            };
+            check_name(name)?;
+            if entries
+                .last()
+                .is_some_and(|last| last.name.as_str() >= name)
+            {
+                bail!("tree entries are not sorted at {name:?}");
+            }
+            let exec = match flag {
+                "x" => true,
+                "-" => false,
+                _ => bail!("malformed tree entry {line:?}"),
+            };
+            entries.push(Entry {
+                name: name.to_owned(),
+                exec,
+                content: FileRef {
+                    kind: Kind::parse(kind)?,
+                    id: parse_id(id)?,
+                    size: size.parse()?,
+                },
+            });
+        }
+        Ok(Tree { entries })
+    }
+}
+
+/// The chunks of one file and their lengths, in order.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct List {
+    pub chunks: Vec<(Id, u64)>,
+}
+
+impl List {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = String::with_capacity(6 + self.chunks.len() * 76);
+        out.push_str("list\n");
+        for (id, len) in &self.chunks {
+            writeln!(out, "{id} {len}").unwrap();
+        }
+        out.into_bytes()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<List> {
+        let chunks = body(bytes, "list")?
+            .map(|line| {
+                let (id, len) = line.split_once(' ').context("malformed list entry")?;
+                Ok((parse_id(id)?, len.parse()?))
+            })
+            .collect::<Result<_>>()?;
+        Ok(List { chunks })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Signature {
+    pub name: String,
+    pub email: String,
+    /// Seconds since the Unix epoch.
+    pub time: i64,
+}
+
+impl Signature {
+    fn encode(&self) -> String {
+        format!("{} <{}> {}", self.name, self.email, self.time)
+    }
+
+    fn decode(s: &str) -> Result<Signature> {
+        let (who, time) = s.rsplit_once(' ').context("malformed signature")?;
+        let (name, email) = who
+            .strip_suffix('>')
+            .and_then(|w| w.rsplit_once(" <"))
+            .context("malformed signature")?;
+        check_text(name, false)?;
+        check_text(email, false)?;
+        Ok(Signature {
+            name: name.to_owned(),
+            email: email.to_owned(),
+            time: time.parse()?,
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Commit {
+    pub tree: Id,
+    pub parents: Vec<Id>,
+    pub author: Signature,
+    pub message: String,
+}
+
+impl Commit {
+    pub fn encode(&self) -> Vec<u8> {
+        let mut out = format!("commit\ntree {}\n", self.tree);
+        for parent in &self.parents {
+            writeln!(out, "parent {parent}").unwrap();
+        }
+        writeln!(out, "author {}\n\n{}", self.author.encode(), self.message).unwrap();
+        out.into_bytes()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Commit> {
+        let (headers, message) = split_message(bytes, "commit")?;
+        let (mut tree, mut parents, mut author) = (None, Vec::new(), None);
+        for (key, value) in headers {
+            match key {
+                "tree" => tree = Some(parse_id(value)?),
+                "parent" => parents.push(parse_id(value)?),
+                "author" => author = Some(Signature::decode(value)?),
+                _ => bail!("unknown commit field {key:?}"),
+            }
+        }
+        check_text(&message, true)?;
+        Ok(Commit {
+            tree: tree.context("commit has no tree")?,
+            parents,
+            author: author.context("commit has no author")?,
+            message,
+        })
+    }
+}
+
+fn parse_id(s: &str) -> Result<Id> {
+    Id::parse(s).with_context(|| format!("malformed object id {s:?}"))
+}
+
+fn parse_file_ref(s: &str) -> Result<FileRef> {
+    let mut f = s.split(' ');
+    let (Some(kind), Some(id), Some(size), None) = (f.next(), f.next(), f.next(), f.next()) else {
+        bail!("malformed file reference {s:?}");
+    };
+    Ok(FileRef {
+        kind: Kind::parse(kind)?,
+        id: parse_id(id)?,
+        size: size.parse()?,
+    })
+}
+
+/// What follows the line naming an object's kind.
+fn after_kind<'a>(bytes: &'a [u8], kind: &str) -> Result<&'a str> {
+    let text = std::str::from_utf8(bytes).with_context(|| format!("{kind} object is not UTF-8"))?;
+    text.strip_prefix(kind)
+        .and_then(|r| r.strip_prefix('\n'))
+        .with_context(|| format!("not a {kind} object"))
+}
+
+fn body<'a>(bytes: &'a [u8], kind: &str) -> Result<impl Iterator<Item = &'a str>> {
+    Ok(after_kind(bytes, kind)?.lines())
+}
+
+fn split_message<'a>(bytes: &'a [u8], kind: &str) -> Result<(Vec<(&'a str, &'a str)>, String)> {
+    let (headers, message) = after_kind(bytes, kind)?
+        .split_once("\n\n")
+        .with_context(|| format!("{kind} object has no message"))?;
+    let headers = headers
+        .lines()
+        .map(|line| {
+            line.split_once(' ')
+                .with_context(|| format!("malformed {kind} field {line:?}"))
+        })
+        .collect::<Result<_>>()?;
+    Ok((
+        headers,
+        message.strip_suffix('\n').unwrap_or(message).to_owned(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(super) fn signature() -> Signature {
+        Signature {
+            name: "Ana Diaz".into(),
+            email: "ana@example.com".into(),
+            time: 1_767_225_600,
+        }
+    }
+
+    #[test]
+    fn tree_round_trip_and_validation() {
+        let file = |kind, size| FileRef {
+            kind,
+            id: Id::of(b"x"),
+            size,
+        };
+        let tree = Tree {
+            entries: vec![
+                Entry {
+                    name: "model weights.safetensors".into(),
+                    exec: false,
+                    content: file(Kind::List, 9_000_000),
+                },
+                Entry {
+                    name: "train.sh".into(),
+                    exec: true,
+                    content: file(Kind::Blob, 120),
+                },
+            ],
+        };
+        assert_eq!(Tree::decode(&tree.encode()).unwrap(), tree);
+
+        for hostile in [
+            "../../etc/passwd",
+            "..",
+            ".git",
+            ".GIT",
+            ".Baros",
+            ".g\u{200c}it",
+            ".git. ",
+            ".baro\u{17f}",
+        ] {
+            let text = format!("tree\n- blob {} 1 {hostile}\n", Id::of(b"x"));
+            assert!(Tree::decode(text.as_bytes()).is_err(), "{hostile:?}");
+        }
+        let unsorted = format!(
+            "tree\n- blob {id} 1 b\n- blob {id} 1 a\n",
+            id = Id::of(b"x")
+        );
+        assert!(Tree::decode(unsorted.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn commit_round_trip_keeps_multiline_messages() {
+        let commit = Commit {
+            tree: Id::of(b"tree"),
+            parents: vec![Id::of(b"a"), Id::of(b"b")],
+            author: signature(),
+            message: "Warm up for 500 steps\n\nLoss spikes at step 40 are gone.".into(),
+        };
+        assert_eq!(Commit::decode(&commit.encode()).unwrap(), commit);
+    }
+}

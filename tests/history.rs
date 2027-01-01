@@ -1,0 +1,231 @@
+mod common;
+
+use std::fs;
+use std::process::Command;
+
+use common::*;
+
+#[test]
+fn commits_and_history() {
+    let r = repo();
+    fs::write(r.root.join("config.yaml"), "lr: 1e-3\n").unwrap();
+    fs::create_dir(r.root.join("data")).unwrap();
+    fs::write(r.root.join("data/train.jsonl"), "{}\n").unwrap();
+    assert!(ok(&r.root, &["status", "-s"]).contains("?? config.yaml"));
+    ok(&r.root, &["add", "."]);
+    assert_eq!(
+        ok(&r.root, &["status", "-s"]),
+        "A  config.yaml\nA  data/train.jsonl\n"
+    );
+    ok(&r.root, &["commit", "-m", "Baseline"]);
+    assert!(ok(&r.root, &["status"]).contains("working tree clean"));
+    assert!(fails(&r.root, &["commit", "-m", "Again"]).contains("nothing to commit"));
+
+    fs::write(r.root.join("config.yaml"), "lr: 3e-4\n").unwrap();
+    assert_eq!(ok(&r.root, &["status", "-s"]), " M config.yaml\n");
+    ok(&r.root, &["add", "config.yaml"]);
+    ok(&r.root, &["commit", "-m", "Lower the learning rate"]);
+    let log = ok(&r.root, &["log", "--oneline"]);
+    assert!(
+        log.lines()
+            .next()
+            .unwrap()
+            .ends_with("(HEAD -> main) Lower the learning rate")
+    );
+    assert_eq!(log.lines().count(), 2);
+    assert!(ok(&r.root, &["diff", "HEAD~1", "HEAD"]).starts_with("M config.yaml"));
+}
+
+#[test]
+fn deletions_and_subdirectories() {
+    let r = repo();
+    fs::create_dir_all(r.root.join("a/b")).unwrap();
+    fs::write(r.root.join("a/b/c.txt"), "c").unwrap();
+    fs::write(r.root.join("a/d.txt"), "d").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Files"]);
+    fs::remove_file(r.root.join("a/d.txt")).unwrap();
+    assert_eq!(ok(&r.root, &["status", "-s"]), " D a/d.txt\n");
+    ok(&r.root.join("a"), &["add", "."]);
+    assert_eq!(ok(&r.root, &["status", "-s"]), "D  a/d.txt\n");
+}
+
+#[test]
+fn a_changed_checkpoint_stores_only_what_changed() {
+    let r = repo();
+    let weights = noise(24 << 20, 1);
+    fs::write(r.root.join("model.bin"), &weights).unwrap();
+    ok(&r.root, &["add", "model.bin"]);
+    ok(&r.root, &["commit", "-m", "First checkpoint"]);
+    let before = objects(&r.root);
+
+    let mut tuned = weights.clone();
+    tuned[12 << 20..(12 << 20) + 4096].copy_from_slice(&noise(4096, 2));
+    fs::write(r.root.join("model.bin"), &tuned).unwrap();
+    ok(&r.root, &["add", "model.bin"]);
+    ok(&r.root, &["commit", "-m", "Fine-tuned"]);
+    let added = objects(&r.root) - before;
+    assert!(added <= 5, "{added} objects for a 4 KiB change");
+
+    ok(&r.root, &["checkout", "HEAD~1"]);
+    assert_eq!(fs::read(r.root.join("model.bin")).unwrap(), weights);
+    ok(&r.root, &["switch", "main"]);
+    assert_eq!(fs::read(r.root.join("model.bin")).unwrap(), tuned);
+}
+
+#[test]
+fn branches_switch_the_working_tree() {
+    let r = repo();
+    fs::write(r.root.join("train.py"), "print(1)\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    ok(&r.root, &["switch", "-c", "ana/wider"]);
+    fs::write(r.root.join("train.py"), "print(2)\n").unwrap();
+    fs::write(r.root.join("extra.py"), "x\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Two"]);
+    ok(&r.root, &["switch", "main"]);
+    assert_eq!(
+        fs::read_to_string(r.root.join("train.py")).unwrap(),
+        "print(1)\n"
+    );
+    assert!(!r.root.join("extra.py").exists());
+
+    fs::write(r.root.join("train.py"), "dirty\n").unwrap();
+    assert!(fails(&r.root, &["switch", "ana/wider"]).contains("commit them first"));
+    fs::write(r.root.join("train.py"), "print(1)\n").unwrap();
+    ok(&r.root, &["switch", "ana/wider"]);
+    assert!(ok(&r.root, &["branch"]).contains("* ana/wider"));
+}
+
+#[test]
+fn names_that_cannot_sit_side_by_side_are_refused() {
+    let r = repo();
+    fs::write(r.root.join("a"), "1").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    assert!(fails(&r.root, &["branch", "Main"]).contains("cannot sit beside the branch main"));
+    ok(&r.root, &["branch", "ana/x"]);
+    assert!(fails(&r.root, &["branch", "ana"]).contains("cannot sit beside the branch ana/x"));
+    assert!(fails(&r.root, &["switch", "ana"]).contains("no branch named ana"));
+    assert!(fails(&r.root, &["switch", "Main"]).contains("did you mean main?"));
+    assert!(fails(&r.root, &["branch", "-d", "Main"]).contains("no branch named Main"));
+    assert!(fails(&r.root, &["branch", "-d", "main"]).contains("switch to another branch first"));
+    assert!(ok(&r.root, &["log", "--oneline"]).contains("One"));
+    ok(&r.root, &["tag", "v1"]);
+    assert!(fails(&r.root, &["tag", "V1"]).contains("cannot sit beside the tag v1"));
+    assert!(said(&r.root, &["tag", "-d", "v1"]).contains("deleted tag v1"));
+    assert!(ok(&r.root, &["tag"]).is_empty());
+}
+
+#[test]
+fn a_new_branch_carries_uncommitted_work() {
+    let r = repo();
+    fs::write(r.root.join("a"), "1").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    fs::write(r.root.join("a"), "2").unwrap();
+    ok(&r.root, &["switch", "-c", "feat"]);
+    assert_eq!(fs::read_to_string(r.root.join("a")).unwrap(), "2");
+    assert!(ok(&r.root, &["status", "-s"]).contains(" M a"));
+    assert!(ok(&r.root, &["branch"]).contains("* feat"));
+}
+
+#[test]
+fn leaving_a_detached_commit_says_how_to_keep_it() {
+    let r = repo();
+    fs::write(r.root.join("a"), "1").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    ok(&r.root, &["checkout", "HEAD"]);
+    fs::write(r.root.join("a"), "2").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Two"]);
+    let left = said(&r.root, &["switch", "main"]);
+    assert!(
+        left.contains("left") && left.contains("baros branch <name>"),
+        "{left}"
+    );
+    assert!(!said(&r.root, &["checkout", "HEAD"]).contains("left"));
+}
+
+#[test]
+fn staging_nothing_and_ignored_files() {
+    let r = repo();
+    ok(&r.root, &["add", "."]);
+    fs::write(r.root.join(".barosignore"), "*.log\n").unwrap();
+    fs::write(r.root.join("x.log"), "1").unwrap();
+    assert!(fails(&r.root, &["add", "x.log"]).contains("x.log is ignored by .barosignore"));
+    assert!(fails(&r.root, &["add", "nope"]).contains("did not match any files"));
+    fs::write(r.root.join(".baros-tmp-41-0"), "half written").unwrap();
+    assert!(!ok(&r.root, &["status", "-s"]).contains("baros-tmp"));
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Ignore"]);
+    assert!(ok(&r.root, &["status"]).contains("working tree clean"));
+    let err = fails(&r.root, &["log", "nope"]);
+    assert!(err.contains("see `baros branch`"), "{err}");
+}
+
+#[test]
+fn diff_stores_nothing() {
+    let r = repo();
+    let mut weights = noise(6 << 20, 3);
+    fs::write(r.root.join("weights.bin"), &weights).unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    weights[3 << 20..(3 << 20) + 4096].copy_from_slice(&noise(4096, 4));
+    fs::write(r.root.join("weights.bin"), &weights).unwrap();
+    let before = objects(&r.root);
+    let diff = ok(&r.root, &["diff"]);
+    assert!(
+        diff.contains("M weights.bin") && diff.contains("new"),
+        "{diff}"
+    );
+    assert_eq!(objects(&r.root), before);
+}
+
+#[test]
+fn output_piped_to_a_reader_that_stops_early_ends_quietly() {
+    let r = repo();
+    for i in 0..4000 {
+        fs::write(
+            r.root.join(format!("untracked-file-with-a-long-name-{i}")),
+            "x",
+        )
+        .unwrap();
+    }
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(format!(
+            "'{}' status | head -1",
+            env!("CARGO_BIN_EXE_baros")
+        ))
+        .current_dir(&r.root)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("panicked"), "{err}");
+}
+
+#[test]
+fn a_message_with_windows_line_endings_is_kept() {
+    let r = repo();
+    fs::write(r.root.join("a"), "1").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One\r\n\r\nWhy"]);
+    assert!(ok(&r.root, &["log"]).contains("Why"));
+}
+
+#[test]
+fn an_interrupted_init_can_be_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("p");
+    fs::create_dir_all(root.join(".baros/objects")).unwrap();
+    ok(&root, &["init"]);
+    assert!(ok(&root, &["status"]).contains("On branch main"));
+    assert!(fails(&root, &["init"]).contains("already holds"));
+    let shipped = dir.path().join("shipped");
+    fs::create_dir_all(shipped.join(".baros")).unwrap();
+    fs::write(shipped.join(".baros/config"), "[remote \"origin\"]\n").unwrap();
+    assert!(fails(&shipped, &["init"]).contains("did not make, with config in it"));
+}

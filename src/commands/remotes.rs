@@ -1,0 +1,134 @@
+use std::path::Path;
+
+use anyhow::{Result, bail};
+
+use crate::RemoteAction;
+use crate::merge::Side;
+use crate::output::{count, size};
+use crate::remote;
+use crate::repo::{Repo, check_ref_name};
+
+use super::print_merged;
+
+pub fn remote(repo: &Repo, cwd: &Path, action: Option<RemoteAction>) -> Result<()> {
+    match action {
+        None => {
+            let config = repo.config()?;
+            for name in config.names("remote", "url") {
+                println!(
+                    "{name}\t{}",
+                    config
+                        .get(&format!("remote.{name}.url"))
+                        .unwrap_or_default()
+                );
+            }
+        }
+        Some(RemoteAction::Add { name, url }) => {
+            check_ref_name(&name)?;
+            if name.contains('/') {
+                bail!("remote names cannot contain '/'");
+            }
+            if repo.config()?.get(&format!("remote.{name}.url")).is_some() {
+                bail!("a remote named {name} already exists");
+            }
+            let (url, created) = remote::create(&url, cwd)?;
+            let _lock = repo.lock()?;
+            let mut config = repo.config()?;
+            if config.get(&format!("remote.{name}.url")).is_some() {
+                bail!("a remote named {name} already exists");
+            }
+            config.set(&format!("remote.{name}.url"), &url);
+            config.save(repo)?;
+            if created {
+                eprintln!("prepared an empty remote at {url}");
+            }
+        }
+        Some(RemoteAction::Remove { name }) => {
+            let _lock = repo.lock()?;
+            let mut config = repo.config()?;
+            if config.get(&format!("remote.{name}.url")).is_none() {
+                bail!("no remote named {name}");
+            }
+            config.remove_section(&format!("remote.{name}"));
+            config.save(repo)?;
+            for (tracking, _) in repo.refs(&format!("refs/remotes/{name}"))? {
+                repo.delete_ref(&tracking)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>) -> Result<()> {
+    let pushed = remote::push(repo, name, branch)?;
+    if pushed.brought > 0 {
+        eprintln!(
+            "downloaded {} here from other remotes first, since this remote lacked them",
+            count(pushed.brought, "chunk")
+        );
+    }
+    match pushed.moved {
+        Some((Some(old), new)) => eprintln!("{}..{}", old.short(), new.short()),
+        Some((None, new)) => eprintln!("new branch at {}", new.short()),
+        None => eprintln!("branch already up to date"),
+    }
+    eprintln!(
+        "sent {} ({}), {}, {}",
+        count(pushed.objects, "object"),
+        size(pushed.bytes),
+        count(pushed.runs, "run"),
+        count(pushed.tags, "tag")
+    );
+    for key in &pushed.conflicts {
+        eprintln!("warning: the remote already has a different {key}; rename yours to publish it");
+    }
+    Ok(())
+}
+
+pub fn fetch(repo: &Repo, name: Option<&str>) -> Result<()> {
+    let fetched = remote::fetch(repo, name)?;
+    for (branch, before, after) in &fetched.branches {
+        match before {
+            Some(before) => eprintln!("{branch}: {}..{}", before.short(), after.short()),
+            None => eprintln!("{branch}: new at {}", after.short()),
+        }
+    }
+    eprintln!(
+        "received {}, {}, {}",
+        count(fetched.objects, "object"),
+        count(fetched.runs, "new run"),
+        count(fetched.tags, "new tag")
+    );
+    for (key, why) in &fetched.skipped {
+        eprintln!("warning: skipped {key}: {why}");
+    }
+    Ok(())
+}
+
+pub fn pull(repo: &Repo, name: Option<&str>, prefer: Option<Side>) -> Result<()> {
+    print_merged(remote::pull(repo, name, prefer)?);
+    Ok(())
+}
+
+pub fn clone(cwd: &Path, url: &str, path: Option<&Path>) -> Result<()> {
+    let dest = match path {
+        Some(path) => cwd.join(path),
+        None => {
+            let name = url
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .filter(|n| !n.is_empty() && !n.contains(':'));
+            match name {
+                Some(name) => cwd.join(name),
+                None => bail!("name the directory to clone into"),
+            }
+        }
+    };
+    let (repo, skipped) = remote::clone(&remote::resolve(url, cwd)?, &dest)?;
+    for (key, why) in &skipped {
+        eprintln!("warning: skipped {key}: {why}");
+    }
+    eprintln!("cloned into {}", repo.root.display());
+    Ok(())
+}

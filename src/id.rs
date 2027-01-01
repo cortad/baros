@@ -1,0 +1,70 @@
+use std::fmt;
+
+/// The BLAKE3 digest that names a stored object.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Id([u8; 32]);
+
+impl Id {
+    pub const HEX_LEN: usize = 64;
+
+    pub fn of(bytes: &[u8]) -> Id {
+        Id(*blake3::hash(bytes).as_bytes())
+    }
+
+    pub fn parse(hex: &str) -> Option<Id> {
+        if hex.len() != Self::HEX_LEN {
+            return None;
+        }
+        let mut bytes = [0u8; 32];
+        for (byte, pair) in bytes.iter_mut().zip(hex.as_bytes().as_chunks::<2>().0) {
+            *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+        }
+        Some(Id(bytes))
+    }
+
+    pub fn short(&self) -> String {
+        self.to_string()[..10].to_owned()
+    }
+}
+
+fn nibble(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    }
+}
+
+impl fmt::Display for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Id {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Id({})", self.short())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_round_trip() {
+        let id = Id::of(b"weights");
+        assert_eq!(Id::parse(&id.to_string()), Some(id));
+        assert_eq!(id.to_string(), blake3::hash(b"weights").to_hex().as_str());
+    }
+
+    #[test]
+    fn rejects_malformed_hex() {
+        assert_eq!(Id::parse("abc"), None);
+        assert_eq!(Id::parse(&"G".repeat(64)), None);
+        assert_eq!(Id::parse(&"A".repeat(64)), None);
+    }
+}

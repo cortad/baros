@@ -1,0 +1,40 @@
+name: Bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      megabytes:
+        description: Size of the checkpoint in MiB
+        default: "1024"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - name: Install DVC
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dvc"
+          "$RUNNER_TEMP/dvc/bin/pip" install --require-hashes --only-binary :all: -r benches/build-requirements.txt
+          "$RUNNER_TEMP/dvc/bin/pip" install --require-hashes --only-binary :all: --no-binary antlr4-python3-runtime --no-build-isolation -r benches/dvc-requirements.txt
+          echo "$RUNNER_TEMP/dvc/bin" >> "$GITHUB_PATH"
+      - name: Describe the runner
+        run: |
+          {
+            echo "$(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p'), $(free -g | awk '/^Mem:/ {print $2}') GiB of memory"
+            echo "$(git --version), $(git lfs version | cut -d' ' -f1), DVC $(dvc --version)"
+            echo
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run
+        env:
+          BAROS_BENCH_MB: ${{ inputs.megabytes }}
+        run: cargo bench --locked --bench commands | tee -a "$GITHUB_STEP_SUMMARY"
