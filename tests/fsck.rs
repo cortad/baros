@@ -112,7 +112,7 @@ fn a_chunk_that_is_no_regular_file_is_not_read() {
     let made = std::process::Command::new("mkfifo").arg(&fifo).status();
     assert!(made.unwrap().success());
     let out = damage(&r.root, &["fsck"]);
-    let refused = ": cannot be read: it is not a regular file";
+    let refused = " cannot be read: it is not a regular file";
     assert_eq!(out.matches(refused).count(), 2, "{out}");
 }
 
