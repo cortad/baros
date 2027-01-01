@@ -2,7 +2,31 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.2.1
+
+### Added
+
+- A bucket remote finds its keys in the order the AWS tools use: static keys in the environment, then the active profile's static keys in `~/.aws/credentials`, `credential_process` and IAM Identity Center login, and last a web identity token with `AWS_ROLE_ARN`. The web identity is used only for endpoints under `amazonaws.com` or `amazonaws.com.cn`, and baros names the role on stderr. Container credentials and the EC2 instance role are never used. Temporary keys are renewed 5 minutes before they expire, so a long push outlives them.
+- `baros pull <remote> <branch>` brings in the remote's branch of that name. Left out, `pull` still brings in the current branch's namesake.
+
+### Changed
+
+- A profile that gets its keys through `role_arn`, `credential_source` or `web_identity_token_file` is refused, with the `aws configure export-credentials` command that makes it usable. Before, baros signed with the profile's static keys, if it had any.
+- An `AWS_PROFILE` that neither `~/.aws/config` nor `~/.aws/credentials` has is refused by name.
+- When neither baros nor git knows your name, a commit records your login name with no email address, and `commit`, `merge`, `pull` and `run` say so on stderr with the commands to set your own. Before, the commit stopped.
+- A checkout writes a large chunked file, such as a checkpoint, on several cores instead of one. Where the disk is the limit it is no faster.
+
+### Fixed
+
+- `worktree add` refuses a path that leads into the repository's own `.baros`, including through a `..` after a directory that does not exist yet, and a path through a link to nothing. A refused add creates nothing.
+- When `worktree add -b` leaves an unfinished tree, the error says the branch stays and gives the command that tries again once the tree is removed.
+- A fetch, push or checkout refuses a chunk list that gives a length no chunker makes. A checkout stops when a list's lengths do not add up to the file's size, or a chunk is not the length its list gives, instead of writing the file from whatever chunks it has.
+
 ## 0.2.0
+
+### Known issues
+
+- `worktree add` does not refuse a path whose `..` leads into the repository's own `.baros`, such as `nothing/../.baros/refs/x`, and makes the working tree there. Give working tree paths without `..`, or upgrade to 0.2.1, which refuses them.
 
 ### Added
 
