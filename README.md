@@ -608,12 +608,19 @@ objects to disk before writing any reference, `HEAD`, or index entry
 that names them.
 
 `baros fsck` checks a whole repository. It reads every object that a
-branch, tag, run, or remote-tracking branch reaches, and every object the
-index names, and checks each one against its hash once, using every core.
-It prints each problem with the reference that reaches it and exits with
-a non-zero status if it finds one. Chunks that a fetch left on the remote
-are reported as not downloaded; `baros fsck --full` counts them as
-missing.
+detached `HEAD`, a branch, tag, run, or remote-tracking branch reaches,
+and every object the index names, and checks each one against its hash
+once, using every core. It prints each problem with the reference that
+reaches it and the file it belongs to, and exits with a non-zero status
+if it finds one.
+
+Plain `baros fsck` does not ask the remote. A chunk that is not stored
+here is reported on its own line, and not as a problem, only when a
+remote is configured, a remote-tracking branch, tag, or run reaches it,
+and the index does not name it, since a fetch brings those in without
+their chunks. Any other chunk that is not here is missing, such as one
+of a commit that was never pushed. `baros fsck --full` counts every
+chunk that is not here as missing.
 
 The index caches the size, modification time, change time, and inode of
 each file. This lets `status` and `add` skip reading the contents of

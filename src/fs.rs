@@ -36,25 +36,50 @@ pub fn files_below(root: &Path, prefix: &str) -> io::Result<Vec<String>> {
     let mut out = Vec::new();
     let mut pending = vec![root.join(prefix)];
     while let Some(dir) = pending.pop() {
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                pending.push(path);
-            } else if let Some(name) = path.strip_prefix(root).ok().and_then(|p| p.to_str())
-                && !name.contains(TEMP_PREFIX)
-            {
-                out.push(name.to_owned());
-            }
-        }
+        list_dir(root, &dir, &mut out, &mut pending)?;
     }
     out.sort();
     Ok(out)
+}
+
+/// Like [`files_below`], going on past each directory that cannot be listed and returning it
+/// with the error.
+pub fn lenient_files_below(root: &Path, prefix: &str) -> (Vec<String>, Vec<(PathBuf, io::Error)>) {
+    let (mut out, mut failed) = (Vec::new(), Vec::new());
+    let mut pending = vec![root.join(prefix)];
+    while let Some(dir) = pending.pop() {
+        if let Err(e) = list_dir(root, &dir, &mut out, &mut pending) {
+            failed.push((dir, e));
+        }
+    }
+    out.sort();
+    (out, failed)
+}
+
+/// Adds the files in `dir` to `files`, relative to `root`, and its directories to `dirs`.
+fn list_dir(
+    root: &Path,
+    dir: &Path,
+    files: &mut Vec<String>,
+    dirs: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            dirs.push(path);
+        } else if let Some(name) = path.strip_prefix(root).ok().and_then(|p| p.to_str())
+            && !name.contains(TEMP_PREFIX)
+        {
+            files.push(name.to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// Replaces `target` with `bytes` so that readers see either the old file or the whole new one.

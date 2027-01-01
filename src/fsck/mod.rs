@@ -4,17 +4,17 @@ mod walk;
 
 use anyhow::Result;
 
-use crate::fs::files_below;
+use crate::fs::lenient_files_below;
 use crate::index::Index;
 use crate::repo::{Head, Repo};
-use walk::{Damage, Fault, Link, Node, Walked};
+use walk::{Damage, FETCHED, Fault, INDEXED, Link, Node, Reach, Root, Via, Walked};
 
-/// The refs the walk starts from, with what each kind names.
-const REFS: [(&str, Node); 4] = [
-    ("refs/heads", Node::Commit),
-    ("refs/tags", Node::Commit),
-    ("refs/remotes", Node::Commit),
-    ("refs/runs", Node::Run),
+/// The refs the walk starts from, with what each kind names and says about its chunks.
+const REFS: [(&str, Node, Reach); 4] = [
+    ("refs/heads", Node::Commit, 0),
+    ("refs/tags", Node::Commit, FETCHED),
+    ("refs/remotes", Node::Commit, FETCHED),
+    ("refs/runs", Node::Run, FETCHED),
 ];
 
 pub struct Report {
@@ -24,36 +24,24 @@ pub struct Report {
     pub objects: usize,
     /// The length of the chunks found intact.
     pub bytes: u64,
-    /// How many chunks a fetch left on the remote, and their length.
-    pub not_downloaded: (usize, u64),
+    /// How many chunks are not stored here but may be on a remote, and their length.
+    pub not_stored: (usize, u64),
     /// One line each, starting with the ref, HEAD or index that reaches it.
     pub problems: Vec<String>,
 }
 
-/// Checks the repository. A chunk that is not here is missing with `full`, when the index names
-/// it, since a checkout brings in the chunks of every file it writes, or when no remote is
-/// configured that could bring it in. Otherwise a fetch left it on the remote.
+/// Checks the repository without asking any remote. A chunk that is not here may have been left
+/// on the remote by a fetch only when a remote is configured, a remote-tracking branch, tag or
+/// run reaches it, and the index does not name it, since an add or a checkout stores the chunks
+/// of every file it records. Any other chunk that is not here, and every one with `full`, is
+/// missing.
 pub fn fsck(repo: &Repo, full: bool) -> Result<Report> {
     let mut problems = Vec::new();
     let mut sources = Vec::new();
-    let mut from_refs = Vec::new();
-    for (name, link) in refs(repo, &mut problems)? {
-        from_refs.push((link, sources.len()));
-        sources.push(name);
-    }
-    let index = sources.len();
+    let from_refs = ref_roots(refs(repo, &mut problems), &mut sources);
+    let refs = sources.len();
     sources.push("index".to_owned());
-    let from_index = match Index::load(repo) {
-        Ok(loaded) => loaded
-            .entries
-            .values()
-            .map(|e| (Link::file(&e.leaf.content), index))
-            .collect(),
-        Err(e) => {
-            problems.push(format!("{e:#}"));
-            Vec::new()
-        }
-    };
+    let from_index = index_roots(repo, refs, &mut problems);
     let strict = full || repo.config()?.names("remote", "url").is_empty();
 
     let Walked {
@@ -64,44 +52,87 @@ pub fn fsck(repo: &Repo, full: bool) -> Result<Report> {
     } = walk::walk(repo, [from_refs, from_index]);
     let (left, missing): (Vec<_>, Vec<_>) = absent
         .into_iter()
-        .partition(|(_, chunk)| !strict && chunk.last != index);
+        .partition(|(_, chunk)| !strict && chunk.reach == FETCHED);
     faults.extend(missing.into_iter().map(|(id, chunk)| Fault {
-        source: chunk.first,
+        via: chunk.via,
         what: "chunk",
         id,
         damage: Damage::Missing,
     }));
-    problems.extend(
-        faults
-            .iter()
-            .map(|f| format!("{}: {} {} {}", sources[f.source], f.what, f.id, f.damage)),
-    );
+    problems.extend(faults.iter().map(|f| describe(&sources, f)));
     Ok(Report {
-        refs: index,
+        refs,
         objects,
         bytes,
-        not_downloaded: (left.len(), left.iter().map(|(_, chunk)| chunk.len).sum()),
+        not_stored: (left.len(), left.iter().map(|(_, chunk)| chunk.len).sum()),
         problems,
     })
 }
 
+/// Makes each ref a source of its own, numbered after those already in `sources`.
+fn ref_roots(found: Vec<(String, Link, Reach)>, sources: &mut Vec<String>) -> Vec<Root> {
+    found
+        .into_iter()
+        .map(|(name, link, reach)| {
+            let via = Via {
+                source: sources.len(),
+                path: String::new(),
+            };
+            sources.push(name);
+            (link, via, reach)
+        })
+        .collect()
+}
+
+fn describe(sources: &[String], fault: &Fault) -> String {
+    let source = &sources[fault.via.source];
+    let place = match fault.via.path.as_str() {
+        "" => source.clone(),
+        path => format!("{source}: {path}"),
+    };
+    format!("{place}: {} {} {}", fault.what, fault.id, fault.damage)
+}
+
 /// Every ref with what it names, and HEAD when it names a commit itself. One that cannot be
-/// read is a problem, and the rest are still checked.
-fn refs(repo: &Repo, problems: &mut Vec<String>) -> Result<Vec<(String, Link)>> {
+/// read or listed is a problem, and the rest are still checked.
+fn refs(repo: &Repo, problems: &mut Vec<String>) -> Vec<(String, Link, Reach)> {
     let mut out = Vec::new();
     match repo.head() {
-        Ok(Head::Detached(id)) => out.push(("HEAD".to_owned(), Link::Object(id, Node::Commit))),
+        Ok(Head::Detached(id)) => out.push(("HEAD".to_owned(), Link::Object(id, Node::Commit), 0)),
         Ok(Head::Branch(_)) => {}
         Err(e) => problems.push(format!("{e:#}")),
     }
-    for (prefix, node) in REFS {
-        for name in files_below(&repo.common, prefix)? {
+    for (prefix, node, reach) in REFS {
+        let (names, failed) = lenient_files_below(&repo.common, prefix);
+        for (dir, e) in failed {
+            let dir = dir.strip_prefix(&repo.common).unwrap_or(&dir);
+            problems.push(format!("cannot list {}: {e}", dir.display()));
+        }
+        for name in names {
             match repo.read_listed_ref(&name) {
-                Ok(Some(id)) => out.push((name, Link::Object(id, node))),
+                Ok(Some(id)) => out.push((name, Link::Object(id, node), reach)),
                 Ok(None) => {}
                 Err(e) => problems.push(format!("{e:#}")),
             }
         }
     }
-    Ok(out)
+    out
+}
+
+/// Every file the index names, all of them charged to `source`.
+fn index_roots(repo: &Repo, source: usize, problems: &mut Vec<String>) -> Vec<Root> {
+    match Index::load(repo) {
+        Ok(loaded) => loaded
+            .entries
+            .into_iter()
+            .map(|(path, e)| {
+                let via = Via { source, path };
+                (Link::file(&e.leaf.content), via, INDEXED)
+            })
+            .collect(),
+        Err(e) => {
+            problems.push(format!("{e:#}"));
+            Vec::new()
+        }
+    }
 }

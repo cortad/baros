@@ -14,10 +14,10 @@ pub fn fsck(repo: &Repo, full: bool) -> Result<()> {
         count(report.objects, "object"),
         size(report.bytes)
     );
-    let (chunks, bytes) = report.not_downloaded;
+    let (chunks, bytes) = report.not_stored;
     if chunks > 0 {
         println!(
-            "{} ({}) not downloaded: a checkout brings them in from the remote, and --full counts them as missing",
+            "not stored here: {} ({}), which a checkout downloads from a remote that has them; --full counts them as missing",
             count(chunks, "chunk"),
             size(bytes)
         );

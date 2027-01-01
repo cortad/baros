@@ -44,6 +44,13 @@ fn weights_list(root: &Path) -> String {
     entry.split(' ').nth(2).unwrap().to_owned()
 }
 
+/// The `n`th chunk of the checkpoint main names.
+fn weights_chunk(root: &Path, n: usize) -> String {
+    let list = fs::read_to_string(object(root, &weights_list(root))).unwrap();
+    let line = list.lines().nth(n + 1).unwrap();
+    line.split(' ').next().unwrap().to_owned()
+}
+
 /// What fsck prints about a repository it finds damaged.
 fn damage(root: &Path, args: &[&str]) -> String {
     let out = baros(root, args);
@@ -64,16 +71,15 @@ fn a_clean_repository_is_one_line() {
 #[test]
 fn a_flipped_byte_in_a_chunk_is_corruption() {
     let r = project();
-    let list = fs::read_to_string(object(&r.root, &weights_list(&r.root))).unwrap();
-    let chunk = list.lines().nth(1).unwrap().split(' ').next().unwrap();
-    let path = object(&r.root, chunk);
+    let chunk = weights_chunk(&r.root, 0);
+    let path = object(&r.root, &chunk);
     let mut bytes = fs::read(&path).unwrap();
     bytes[1000] ^= 1;
     fs::write(&path, bytes).unwrap();
     let out = damage(&r.root, &["fsck"]);
     assert!(
         out.contains(&format!(
-            "refs/heads/main: chunk {chunk} is corrupt: its bytes no longer match its hash"
+            "refs/heads/main: weights.bin: chunk {chunk} is corrupt: its bytes no longer match its hash"
         )),
         "{out}"
     );
@@ -87,10 +93,73 @@ fn a_missing_list_is_reported_once() {
     fs::remove_file(object(&r.root, &list)).unwrap();
     let out = damage(&r.root, &["fsck"]);
     assert!(
-        out.contains(&format!("refs/heads/main: list {list} is missing")),
+        out.contains(&format!(
+            "refs/heads/main: weights.bin: list {list} is missing"
+        )),
         "{out}"
     );
     assert_eq!(out.lines().count(), 2, "{out}");
+}
+
+#[test]
+fn a_chunk_that_is_no_regular_file_is_not_read() {
+    let r = project();
+    let zero = object(&r.root, &weights_chunk(&r.root, 0));
+    fs::remove_file(&zero).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", &zero).unwrap();
+    let fifo = object(&r.root, &weights_chunk(&r.root, 1));
+    fs::remove_file(&fifo).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    assert!(made.unwrap().success());
+    let out = damage(&r.root, &["fsck"]);
+    let refused = ": cannot be read: it is not a regular file";
+    assert_eq!(out.matches(refused).count(), 2, "{out}");
+}
+
+#[test]
+fn a_ref_directory_that_cannot_be_listed_leaves_the_rest_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = project();
+    let team = r.root.join(".baros/refs/heads/team");
+    fs::create_dir(&team).unwrap();
+    fs::write(team.join("x"), format!("{}\n", main_commit(&r.root))).unwrap();
+    fs::set_permissions(&team, fs::Permissions::from_mode(0o000)).unwrap();
+    let listable = fs::read_dir(&team).is_ok();
+    let out = baros(&r.root, &["fsck"]);
+    fs::set_permissions(&team, fs::Permissions::from_mode(0o755)).unwrap();
+    if listable {
+        eprintln!("skipped: permissions do not apply to this user");
+        return;
+    }
+    assert!(!out.status.success());
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(out.contains("cannot list refs/heads/team: "), "{out}");
+    assert!(out.contains("checked 3 refs, "), "{out}");
+}
+
+#[test]
+fn a_chunk_only_a_branch_reaches_is_missing_though_a_remote_is_configured() {
+    let r = repo();
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared").display().to_string();
+    ok(&r.root, &["remote", "add", "origin", &shared]);
+    fs::write(r.root.join("weights.bin"), noise(6 << 20, 5)).unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Step 1000"]);
+    let first = weights_chunk(&r.root, 0);
+    fs::write(r.root.join("weights.bin"), noise(6 << 20, 6)).unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Step 2000"]);
+
+    fs::remove_file(object(&r.root, &first)).unwrap();
+    let out = damage(&r.root, &["fsck"]);
+    assert!(
+        out.contains(&format!(
+            "refs/heads/main: weights.bin: chunk {first} is missing"
+        )),
+        "{out}"
+    );
+    assert!(!out.contains("not stored here"), "{out}");
 }
 
 #[test]
@@ -142,15 +211,23 @@ fn chunks_a_fetch_left_on_the_remote_are_not_downloaded() {
     let bo = dir.path().join("bo");
     ok(&bo, &["fetch"]);
     let out = ok(&bo, &["fsck"]);
-    assert!(out.contains(" not downloaded: "), "{out}");
+    assert!(out.contains("\nnot stored here: "), "{out}");
     let full = damage(&bo, &["fsck", "--full"]);
-    assert!(full.contains("refs/remotes/origin/main: chunk "), "{full}");
+    assert!(
+        full.contains("refs/remotes/origin/main: weights.bin: chunk "),
+        "{full}"
+    );
 
     let config = blake3::hash(b"lr: 1e-3\n").to_hex().to_string();
+    let weights = weights_chunk(&bo, 0);
     fs::remove_file(object(&bo, &config)).unwrap();
+    fs::remove_file(object(&bo, &weights)).unwrap();
     let out = damage(&bo, &["fsck"]);
-    assert!(
-        out.contains(&format!("refs/heads/main: chunk {config} is missing")),
-        "{out}"
-    );
+    for chunk in [
+        format!("config.yaml: chunk {config}"),
+        format!("weights.bin: chunk {weights}"),
+    ] {
+        let problem = format!("refs/heads/main: {chunk} is missing");
+        assert!(out.contains(&problem), "{problem:?} in {out}");
+    }
 }

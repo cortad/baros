@@ -2,11 +2,14 @@
 //! level by level, a whole level on every core; the chunks they name are hashed at the end, all
 //! of them on every core, since they hold nearly all the bytes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
 use std::iter;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 
 use anyhow::Result;
 
@@ -14,6 +17,13 @@ use crate::id::Id;
 use crate::object::{Commit, FileRef, Kind, List, MAX_OBJECT, Run, Tree};
 use crate::pool;
 use crate::repo::Repo;
+
+/// What the sources that reach an object say about its chunks, as bits.
+pub type Reach = u8;
+/// Remote-tracking branches, tags and runs, which a fetch writes without their chunks.
+pub const FETCHED: Reach = 1;
+/// The index, whose chunks an add or a checkout stored here.
+pub const INDEXED: Reach = 2;
 
 /// What a structured object is expected to be.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -52,6 +62,28 @@ impl Link {
     }
 }
 
+/// The first source that reaches an object, and the file or directory it belongs to, empty for
+/// commits, runs and the trees at their top.
+#[derive(Clone)]
+pub struct Via {
+    pub source: usize,
+    pub path: String,
+}
+
+impl Via {
+    fn below(&self, name: &str) -> Via {
+        let path = match (self.path.as_str(), name) {
+            (path, "") => path.to_owned(),
+            ("", name) => name.to_owned(),
+            (path, name) => format!("{path}/{name}"),
+        };
+        Via {
+            source: self.source,
+            path,
+        }
+    }
+}
+
 pub enum Damage {
     Missing,
     Corrupt,
@@ -70,9 +102,8 @@ impl fmt::Display for Damage {
     }
 }
 
-/// A damaged object, with the first source that reaches it.
 pub struct Fault {
-    pub source: usize,
+    pub via: Via,
     pub what: &'static str,
     pub id: Id,
     pub damage: Damage,
@@ -80,9 +111,9 @@ pub struct Fault {
 
 pub struct Chunk {
     pub len: u64,
-    /// The first source that reaches it, and the highest numbered.
-    pub first: usize,
-    pub last: usize,
+    pub via: Via,
+    /// Every source that reaches it, not only the first.
+    pub reach: Reach,
 }
 
 #[derive(Default)]
@@ -96,13 +127,16 @@ pub struct Walked {
     pub absent: Vec<(Id, Chunk)>,
 }
 
-/// Checks everything below the roots of each tier. A root comes with its source, a number the
-/// caller gives. Tiers are walked one after another, so an object that sources of several tiers
-/// reach is charged to one of the earliest.
-pub fn walk(repo: &Repo, tiers: impl IntoIterator<Item = Vec<(Link, usize)>>) -> Walked {
+pub type Root = (Link, Via, Reach);
+
+/// Checks everything below the roots of each tier. Tiers are walked one after another, so an
+/// object that sources of several tiers reach is charged to one of the earliest. An object
+/// reached again with reach bits it lacks is read again to pass them down, but counted and
+/// reported once.
+pub fn walk(repo: &Repo, tiers: impl IntoIterator<Item = Vec<Root>>) -> Walked {
     let mut walk = Walk {
         repo,
-        seen: HashSet::new(),
+        seen: HashMap::new(),
         level: Vec::new(),
         chunks: HashMap::new(),
         walked: Walked::default(),
@@ -114,49 +148,76 @@ pub fn walk(repo: &Repo, tiers: impl IntoIterator<Item = Vec<(Link, usize)>>) ->
     walk.chunks()
 }
 
+struct Visit {
+    id: Id,
+    node: Node,
+    via: Via,
+    reach: Reach,
+    first: bool,
+}
+
 struct Walk<'a> {
     repo: &'a Repo,
-    seen: HashSet<(Id, Node)>,
-    level: Vec<(Id, Node, usize)>,
+    seen: HashMap<(Id, Node), Reach>,
+    level: Vec<Visit>,
     chunks: HashMap<Id, Chunk>,
     walked: Walked,
 }
 
 impl Walk<'_> {
-    fn follow(&mut self, links: impl IntoIterator<Item = (Link, usize)>) {
-        for (link, source) in links {
+    fn follow(&mut self, links: impl IntoIterator<Item = Root>) {
+        for (link, via, reach) in links {
             match link {
-                Link::Object(id, node) => {
-                    if self.seen.insert((id, node)) {
-                        self.level.push((id, node, source));
+                Link::Object(id, node) => self.visit(id, node, via, reach),
+                Link::Chunk(id, len) => match self.chunks.entry(id) {
+                    Entry::Vacant(e) => {
+                        e.insert(Chunk { len, via, reach });
                     }
-                }
-                Link::Chunk(id, len) => {
-                    let chunk = self.chunks.entry(id).or_insert(Chunk {
-                        len,
-                        first: source,
-                        last: source,
-                    });
-                    chunk.last = chunk.last.max(source);
-                }
+                    Entry::Occupied(mut e) => e.get_mut().reach |= reach,
+                },
             }
         }
+    }
+
+    fn visit(&mut self, id: Id, node: Node, via: Via, reach: Reach) {
+        let (reach, first) = match self.seen.entry((id, node)) {
+            Entry::Vacant(e) => (*e.insert(reach), true),
+            Entry::Occupied(mut e) => {
+                let new = reach & !*e.get();
+                if new == 0 {
+                    return;
+                }
+                *e.get_mut() |= new;
+                (new, false)
+            }
+        };
+        self.level.push(Visit {
+            id,
+            node,
+            via,
+            reach,
+            first,
+        });
     }
 
     fn structure(&mut self) {
         let repo = self.repo;
         while !self.level.is_empty() {
             let level = std::mem::take(&mut self.level);
-            let read = pool::map(pool::cores(), &level, |&(id, node, _)| {
-                links(repo, &id, node)
-            });
-            for (&(id, node, source), read) in level.iter().zip(read) {
+            let read = pool::map(pool::cores(), &level, |v| links(repo, &v.id, v.node));
+            for (visit, read) in level.into_iter().zip(read) {
                 match read {
                     Ok(links) => {
-                        self.walked.objects += 1;
-                        self.follow(links.into_iter().map(|link| (link, source)));
+                        self.walked.objects += usize::from(visit.first);
+                        let below = links
+                            .into_iter()
+                            .map(|(link, name)| (link, visit.via.below(&name), visit.reach));
+                        self.follow(below);
                     }
-                    Err(damage) => self.fault(source, node.name(), id, damage),
+                    Err(damage) if visit.first => {
+                        self.fault(visit.via, visit.node.name(), visit.id, damage)
+                    }
+                    Err(_) => {}
                 }
             }
         }
@@ -167,7 +228,9 @@ impl Walk<'_> {
         let mut chunks: Vec<(Id, Chunk)> = std::mem::take(&mut self.chunks).into_iter().collect();
         chunks.sort_unstable_by_key(|&(id, _)| id);
         let repo = self.repo;
-        let checked = pool::map(pool::cores(), &chunks, |(id, _)| check_chunk(repo, id));
+        let checked = pool::map(pool::cores(), &chunks, |(id, chunk)| {
+            check_chunk(repo, id, chunk.len)
+        });
         for ((id, chunk), checked) in chunks.into_iter().zip(checked) {
             match checked {
                 Ok(()) => {
@@ -175,18 +238,18 @@ impl Walk<'_> {
                     self.walked.bytes += chunk.len;
                 }
                 Err(Damage::Missing) => self.walked.absent.push((id, chunk)),
-                Err(damage) => self.fault(chunk.first, "chunk", id, damage),
+                Err(damage) => self.fault(chunk.via, "chunk", id, damage),
             }
         }
         self.walked
     }
 
-    fn fault(&mut self, source: usize, what: &'static str, id: Id, damage: Damage) {
+    fn fault(&mut self, via: Via, what: &'static str, id: Id, damage: Damage) {
         if !matches!(damage, Damage::Missing) {
             self.walked.objects += 1;
         }
         self.walked.faults.push(Fault {
-            source,
+            via,
             what,
             id,
             damage,
@@ -194,7 +257,8 @@ impl Walk<'_> {
     }
 }
 
-fn links(repo: &Repo, id: &Id, node: Node) -> Result<Vec<Link>, Damage> {
+/// What an object links to, each with its name below the object: a tree entry's name, or empty.
+fn links(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Link, String)>, Damage> {
     let bytes = read(repo, id)?;
     decode(node, &bytes).map_err(|e| Damage::Undecodable(format!("{e:#}")))
 }
@@ -203,8 +267,9 @@ fn links(repo: &Repo, id: &Id, node: Node) -> Result<Vec<Link>, Damage> {
 /// byte more than that is enough to tell a file is not the object it is named after.
 fn read(repo: &Repo, id: &Id) -> Result<Vec<u8>, Damage> {
     let mut bytes = Vec::new();
-    File::open(repo.store.path(id))
-        .and_then(|file| file.take(MAX_OBJECT + 1).read_to_end(&mut bytes))
+    open(&repo.store.path(id))?
+        .take(MAX_OBJECT + 1)
+        .read_to_end(&mut bytes)
         .map_err(damage)?;
     if Id::of(&bytes) != *id {
         return Err(Damage::Corrupt);
@@ -212,12 +277,31 @@ fn read(repo: &Repo, id: &Id) -> Result<Vec<u8>, Damage> {
     Ok(bytes)
 }
 
-fn check_chunk(repo: &Repo, id: &Id) -> Result<(), Damage> {
-    let file = File::open(repo.store.path(id)).map_err(damage)?;
-    if Id::of_reader(file).map_err(damage)? != *id {
+/// Hashes a chunk up to one byte past the length its list gives, which tells a longer file apart.
+fn check_chunk(repo: &Repo, id: &Id, len: u64) -> Result<(), Damage> {
+    let bounded = open(&repo.store.path(id))?.take(len.saturating_add(1));
+    if Id::of_reader(bounded).map_err(damage)? != *id {
         return Err(Damage::Corrupt);
     }
     Ok(())
+}
+
+/// Opens a stored object, refusing anything but a regular file: a symlink to a device or a FIFO
+/// in a repository from elsewhere would otherwise make the walk read forever or block.
+fn open(path: &Path) -> Result<File, Damage> {
+    let not_a_file = || Damage::Unreadable("it is not a regular file".to_owned());
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP) => not_a_file(),
+            _ => damage(e),
+        })?;
+    if !file.metadata().map_err(damage)?.is_file() {
+        return Err(not_a_file());
+    }
+    Ok(file)
 }
 
 fn damage(e: io::Error) -> Damage {
@@ -228,24 +312,29 @@ fn damage(e: io::Error) -> Damage {
     }
 }
 
-fn decode(node: Node, bytes: &[u8]) -> Result<Vec<Link>> {
+fn unnamed(link: Link) -> (Link, String) {
+    (link, String::new())
+}
+
+fn decode(node: Node, bytes: &[u8]) -> Result<Vec<(Link, String)>> {
     Ok(match node {
         Node::Commit => {
             let Commit { tree, parents, .. } = Commit::decode(bytes)?;
             let parents = parents.into_iter().map(|p| Link::Object(p, Node::Commit));
             iter::once(Link::Object(tree, Node::Tree))
                 .chain(parents)
+                .map(unnamed)
                 .collect()
         }
         Node::Tree => Tree::decode(bytes)?
             .entries
-            .iter()
-            .map(|e| Link::file(&e.content))
+            .into_iter()
+            .map(|e| (Link::file(&e.content), e.name))
             .collect(),
         Node::List => List::decode(bytes)?
             .chunks
             .into_iter()
-            .map(|(id, len)| Link::Chunk(id, len))
+            .map(|(id, len)| unnamed(Link::Chunk(id, len)))
             .collect(),
         Node::Run => {
             let run = Run::decode(bytes)?;
@@ -253,10 +342,14 @@ fn decode(node: Node, bytes: &[u8]) -> Result<Vec<Link>> {
                 .version
                 .into_iter()
                 .chain(run.output)
-                .map(|c| Link::Object(c, Node::Commit));
-            iter::once(Link::Object(run.snapshot, Node::Tree))
+                .map(|c| unnamed(Link::Object(c, Node::Commit)));
+            let series = run
+                .series
+                .as_ref()
+                .map(|s| (Link::file(s), "metric series".to_owned()));
+            iter::once(unnamed(Link::Object(run.snapshot, Node::Tree)))
                 .chain(commits)
-                .chain(run.series.as_ref().map(Link::file))
+                .chain(series)
                 .collect()
         }
     })
