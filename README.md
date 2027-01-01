@@ -103,8 +103,9 @@ A few other conveniences carry over from `git`.
 - `baros tag -d <name>` deletes a tag.
 - `baros -C path/to/project status` runs `status` in another directory.
   `-C` works with every command, including the command `baros run` starts.
-- `.barosignore` uses the same syntax as `.gitignore`. The `.git` and
-  `.baros` directories are always ignored.
+- `.barosignore` uses the same syntax as `.gitignore`. The `.baros`
+  directory is always ignored, and so is `.git`, whether it is a
+  directory or the file git leaves in a worktree or a submodule.
 
 If you pipe the output of a command to a program that stops reading early,
 as in `baros log | head`, baros exits quietly. A `baros run` whose output
@@ -212,9 +213,11 @@ parameters whose names indicate credentials with `***`. It also masks
 values that have the form of a known access token, wherever they appear.
 The command itself receives its original arguments.
 
-Masking applies only to the command line and parameters. baros stores
-file contents as they are, so a credential written into a tracked file
-reaches the remote with the run, even if you never commit it.
+The `-m` message of a run is prose, where a word such as `token` names
+no credential, so baros masks only values in it that have the form of a
+known access token. baros stores file contents as they are, so a
+credential written into a tracked file reaches the remote with the run,
+even if you never commit it.
 
 A secret with neither a name nor a known shape, such as a bare password
 argument, is kept as given. Pass such secrets through the environment,
@@ -510,10 +513,11 @@ a file in different ways, the merge stops.
 You can resolve such conflicts by choosing which side's files to keep
 with `--prefer ours` or `--prefer theirs`.
 
-Agents can also share one working tree. `add`, `checkout`, and the
-snapshot `baros run` takes of the tracked files hold a lock on the
-working tree for as long as they run, so they run one at a time: a
-second `add` waits for the first to finish. Updates to the index,
+Agents can also share one working tree. `add`, `checkout`, `diff`
+against the working tree, and the snapshot `baros run` takes of the
+tracked files hold a lock on the working tree for as long as they run,
+so they run one at a time. A second command says it is waiting and
+waits for as long as the first takes. Updates to the index,
 `HEAD`, and references are serialized under a separate lock, held
 only while they are written.
 
