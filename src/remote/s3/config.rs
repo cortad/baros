@@ -87,7 +87,12 @@ pub(super) enum Aws {
 }
 
 /// Profile settings that choose where the keys come from and that baros does not read yet.
-const UNREAD: [&str; 3] = ["role_arn", "credential_source", "web_identity_token_file"];
+const UNREAD: [&str; 4] = [
+    "role_arn",
+    "credential_source",
+    "web_identity_token_file",
+    "login_session",
+];
 
 pub(super) fn profile() -> String {
     env("AWS_PROFILE").unwrap_or_else(|| "default".to_owned())

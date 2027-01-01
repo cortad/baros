@@ -17,6 +17,12 @@ const ASSUME_ROLE: &str = "[profile checkpoints-readonly]
 role_arn = arn:aws:iam::123456789012:role/checkpoints-readonly
 source_profile = default
 ";
+const AWS_LOGIN: &str = "[default]
+login_session = arn:aws:iam::123456789012:user/checkpoints
+region = us-east-1
+";
+const LOGIN_UNREAD: &str = "the profile default uses login_session";
+const LOGIN_WAY_OUT: &str = "aws configure export-credentials --profile default";
 const UNREAD: &str = "the profile checkpoints-readonly uses role_arn";
 const WAY_OUT: &str = "aws configure export-credentials --profile checkpoints-readonly";
 const ROLE_HINT: &str = "or run on an EC2 instance with a role";
@@ -67,6 +73,14 @@ fn an_assume_role_profile_is_refused_before_the_instance_role_is_tried() {
     let (said, asked) = refusal(&[("config", ASSUME_ROLE)], &profile);
     assert!(said.contains(UNREAD), "{said}");
     assert!(said.contains(WAY_OUT), "{said}");
+    assert!(!asked);
+}
+
+#[test]
+fn an_aws_login_profile_is_refused_before_the_instance_role_is_tried() {
+    let (said, asked) = refusal(&[("config", AWS_LOGIN)], &[]);
+    assert!(said.contains(LOGIN_UNREAD), "{said}");
+    assert!(said.contains(LOGIN_WAY_OUT), "{said}");
     assert!(!asked);
 }
 
