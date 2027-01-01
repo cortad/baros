@@ -88,9 +88,18 @@ pub fn switch(repo: &Repo, name: &str, create: bool, local: Local) -> Result<()>
     Ok(())
 }
 
+/// Checks out a branch, run or commit. `HEAD` on a branch checks that branch out again rather
+/// than the commit it points at, so `checkout --force HEAD` discards changes and the next
+/// commit still lands on the branch.
 pub fn checkout(repo: &Repo, rev: &str, local: Local) -> Result<()> {
-    if check_ref_name(rev).is_ok() && repo.read_ref(&format!("refs/heads/{rev}"))?.is_some() {
-        return switch(repo, rev, false, local);
+    let branch = match repo.head()? {
+        Head::Branch(current) if rev == "HEAD" => current,
+        _ => rev.to_owned(),
+    };
+    if check_ref_name(&branch).is_ok()
+        && repo.read_ref(&format!("refs/heads/{branch}"))?.is_some()
+    {
+        return switch(repo, &branch, false, local);
     }
     if let Some(run) = named_run(repo, rev)? {
         return checkout_run(repo, &run, local);
