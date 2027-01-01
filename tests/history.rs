@@ -170,8 +170,16 @@ fn staging_nothing_and_ignored_files() {
 fn a_git_file_is_left_out_like_a_git_directory() {
     let r = repo();
     fs::create_dir_all(r.root.join("vendor/lib")).unwrap();
-    fs::write(r.root.join(".git"), "gitdir: ../main/.git/worktrees/project\n").unwrap();
-    fs::write(r.root.join("vendor/lib/.git"), "gitdir: ../../.git/modules/lib\n").unwrap();
+    fs::write(
+        r.root.join(".git"),
+        "gitdir: ../main/.git/worktrees/project\n",
+    )
+    .unwrap();
+    fs::write(
+        r.root.join("vendor/lib/.git"),
+        "gitdir: ../../.git/modules/lib\n",
+    )
+    .unwrap();
     fs::write(r.root.join("vendor/lib/train.py"), "lr = 1\n").unwrap();
     ok(&r.root, &["add", "."]);
     let status = ok(&r.root, &["status", "-s"]);

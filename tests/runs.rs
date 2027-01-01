@@ -46,7 +46,7 @@ fn runs_record_metrics_outcomes_and_outputs() {
     );
 
     let usage = fails(&r.root, &["compare", ids[0]]);
-    assert!(usage.contains("compare <run-or-rev>"), "{usage}");
+    assert!(usage.contains("<run-or-rev> <run-or-rev>..."), "{usage}");
     let compare = ok(&r.root, &["compare", ids[1], ids[0]]);
     assert!(compare.contains("lr") && compare.contains("1e-3") && compare.contains("exit 7"));
 
@@ -136,13 +136,27 @@ fn a_token_in_the_message_is_masked_in_the_run_and_its_outputs() {
     let message = format!("retry with {token}");
     let err = said(
         &r.root,
-        &["run", "-m", &message, "-o", "out", "--", "sh", "-c", "echo x > out"],
+        &[
+            "run",
+            "-m",
+            &message,
+            "-o",
+            "out",
+            "--",
+            "sh",
+            "-c",
+            "echo x > out",
+        ],
     );
     assert!(
         err.contains("masked in the record: a value shaped like an access token"),
         "{err}"
     );
-    let id = ok(&r.root, &["runs"]).split_whitespace().next().unwrap().to_owned();
+    let id = ok(&r.root, &["runs"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
     for kept in [
         ok(&r.root, &["show", &id]),
         ok(&r.root, &["log", "--oneline", &id]),
