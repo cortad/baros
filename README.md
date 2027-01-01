@@ -30,7 +30,7 @@ baros runs on Linux and macOS and ships as a single executable. Build the
 latest release from source with Cargo (Rust 1.89 or newer):
 
 ```sh
-cargo install --locked --git https://github.com/cortad/baros --tag v0.2.1
+cargo install --locked --git https://github.com/cortad/baros --tag v0.2.2
 ```
 
 To build the newest, unreleased code on `main` instead:

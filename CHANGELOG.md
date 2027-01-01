@@ -2,6 +2,26 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.2.2
+
+### Upgrading
+
+- Upgrade every clone to 0.2.2 before anyone pushes with it. A fetch or clone with 0.2.1 or earlier fails on a remote that holds a run pushed by 0.2.2 over an edited file of 256 KiB or more, because 0.2.2 keeps that file's chunk list off the remote.
+- Runs pushed with 0.2.1 or earlier carry their uncommitted edits on the remote in full, and no command removes them. If one of them held a credential, revoke it.
+
+### Changed
+
+- A push no longer sends the content of a run's uncommitted edits, the tracked files that differ from the commit the run started from. It stays on the machine the run was made on unless the run is named with `baros push --with-edits <run>`, which can be repeated and works for runs the remote already has. The remote still receives each edited file's name, size and content hash, and a short or guessable value can be recovered from the hash, so keep credentials in the environment.
+- After every push, baros lists the runs whose edits it kept and the runs whose edits it sent, with the paths of the files.
+- A push stops when a tag, branch or run it would send reaches the outputs of a run whose edits the remote lacks, since those outputs hold the edits. It names each such run, its files and what reaches it, with one command that names them all.
+- `baros runs --delete` keeps a run with uncommitted edits while a tag, branch, other run or a working tree's detached HEAD reaches its outputs.
+- A command that needs edits that stayed on another machine, such as checking out, switching to or merging the run, fails with a message that names the run, the files, the machine they stayed on and who can send them. `compare` works without them and shows a large edited file's size and where its edits stayed.
+
+### Development
+
+- `cargo bench --bench workloads` stores and times baros, git, git with LFS and DVC on many fine-tunes of one base model, a growing dataset, and the checkpoints of a real training run, full and with most layers frozen. The Bench workflow can measure a build from a commit or tag on `main` beside the current one.
+- CI checks the licenses, sources and advisories of dependencies with cargo-deny and cargo-audit, runs the tests under AddressSanitizer, and runs the chunker, object, id and masking tests under Miri, on every pull request, on `main` and weekly.
+
 ## 0.2.1
 
 ### Added
