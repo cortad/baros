@@ -2,6 +2,17 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- A new version of a file of 256 KiB or more is stored as deltas against the previous version of the same path, where that is clearly smaller. Each new chunk is XORed with the previous version's bytes at the same offset, split into four byte planes and compressed with zstd. Reading a chunk decodes at most 16 deltas and checks the result against the chunk's id. Remotes still receive and store every object whole.
+- `benches/checkpoints` trains a small GPT from scratch, saves a checkpoint every 100 steps as safetensors and as a PyTorch file, and measures what baros, git, git with LFS and DVC store for the series and how long commits and checkouts take. In one run on a Mac, ten checkpoints took 42.2 MiB instead of 49.2 MiB as safetensors, and 129.0 MiB instead of 148.0 MiB as PyTorch files with Adam's state. git stored 45.8 MiB and 136.1 MiB.
+
+### Changed
+
+- Adding a new version of such a file takes longer, and so does checking one out. In the same run, a safetensors commit took 68 ms instead of 30 ms, and a checkout took 42 ms instead of 23 ms.
+
 ## 0.2.2
 
 ### Upgrading
