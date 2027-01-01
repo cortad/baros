@@ -2,6 +2,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Once;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -172,7 +173,8 @@ impl Repo {
 
     /// Who is writing: `BAROS_AUTHOR_NAME` and `BAROS_AUTHOR_EMAIL`, then this repository's
     /// `user.name` and `user.email`, then git's, then the login name with no email, so nobody
-    /// has to configure anything before a first commit.
+    /// has to configure anything before a first commit. The login name is said on stderr when
+    /// used, since nobody typed it and history keeps it for good.
     pub fn signature(&self) -> Result<Signature> {
         let config = self.config()?;
         let env = std::env::var("BAROS_AUTHOR_NAME").ok().map(|name| {
@@ -191,11 +193,13 @@ impl Repo {
         };
         let git =
             || git_config("user.name").map(|n| (n, git_config("user.email").unwrap_or_default()));
+        let mut from_login = false;
         let login = || {
+            from_login = true;
             ["USER", "LOGNAME"]
                 .into_iter()
                 .filter_map(|key| std::env::var(key).ok())
-                .find(|name| !name.is_empty())
+                .find(|name| !name.trim().is_empty())
                 .map(|name| (name, String::new()))
         };
         let (name, email) = env
@@ -209,6 +213,9 @@ impl Repo {
             .any(|v| v.contains(['<', '>']) || v.chars().any(char::is_control))
         {
             bail!("author names and emails cannot contain control characters or angle brackets");
+        }
+        if from_login {
+            note_login_author(&name);
         }
         Ok(Signature {
             name,
@@ -227,6 +234,19 @@ fn read_head(dir: &Path) -> Result<Head> {
     Id::parse(text)
         .map(Head::Detached)
         .context("HEAD is corrupt")
+}
+
+/// Like git when it guesses an identity. Said once per command, since a merge or a run that
+/// keeps outputs asks for the author more than once; a run says it before its command starts.
+fn note_login_author(name: &str) {
+    static NOTED: Once = Once::new();
+    NOTED.call_once(|| {
+        let _ = writeln!(
+            std::io::stderr(),
+            "recording the author as {name}, your login name, with no email; set yours with \
+             `baros config user.name \"Your Name\"` and `baros config user.email you@example.com`"
+        );
+    });
 }
 
 fn git_config(key: &str) -> Option<String> {
