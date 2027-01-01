@@ -44,7 +44,7 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     let version = repo.head_commit()?;
     let snapshot = write_tree(&repo.store, &worktree::current(repo)?)?;
     let id = new_id()?;
-    let scratch = repo.dir.join("runs").join(&id);
+    let scratch = repo.common.join("runs").join(&id);
     fs::create_dir_all(&scratch)?;
     let metrics = scratch.join("metrics");
     File::create(&metrics)?;

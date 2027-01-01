@@ -5,13 +5,14 @@ mod files;
 mod fsck;
 mod history;
 mod remotes;
+mod worktrees;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 
-use crate::Command;
+use crate::cli::Command;
 use crate::merge::Merged;
 use crate::repo::Repo;
 use crate::worktree::Local;
@@ -43,7 +44,8 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             rev,
             max_count,
             oneline,
-        } => history::log(&open()?, rev.as_deref(), max_count, oneline)?,
+            paths,
+        } => history::log(&open()?, &cwd, rev.as_deref(), max_count, oneline, &paths)?,
         Command::Show { target } => history::show(&open()?, target.as_deref())?,
         Command::Diff { from, to } => history::diff(&open()?, from.as_deref(), to.as_deref())?,
         Command::Branch {
@@ -73,10 +75,18 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
         Command::Runs {
             rev,
             max_count,
+            sort,
             delete,
-        } => experiments::runs(&open()?, rev.as_deref(), max_count, &delete)?,
+        } => experiments::runs(
+            &open()?,
+            rev.as_deref(),
+            max_count,
+            sort.as_deref(),
+            &delete,
+        )?,
         Command::Compare { subjects } => experiments::compare(&open()?, &subjects)?,
         Command::Merge { rev, prefer } => branches::merge(&open()?, &rev, prefer)?,
+        Command::Worktree { action } => worktrees::worktree(&open()?, &cwd, action)?,
         Command::Remote { action } => remotes::remote(&open()?, &cwd, action)?,
         Command::Push { remote, branch } => {
             remotes::push(&open()?, remote.as_deref(), branch.as_deref())?

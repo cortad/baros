@@ -117,10 +117,15 @@ pub fn write_tree(store: &Store, snapshot: &Snapshot) -> Result<Id> {
         .iter()
         .map(|(path, leaf)| (path.as_str(), *leaf))
         .collect();
-    Ok(build(store, &files)?.id)
+    Ok(build(&files, &|bytes| store.write(bytes))?.id)
 }
 
-fn build(store: &Store, files: &[(&str, Leaf)]) -> Result<FileRef> {
+/// The id [`write_tree`] gives files listed in path order, worked out without storing anything.
+pub fn tree_id(files: &[(&str, Leaf)]) -> Result<Id> {
+    Ok(build(files, &|bytes| Ok(Id::of(bytes)))?.id)
+}
+
+fn build(files: &[(&str, Leaf)], save: &dyn Fn(&[u8]) -> Result<Id>) -> Result<FileRef> {
     let mut entries = Vec::new();
     let mut i = 0;
     while i < files.len() {
@@ -144,7 +149,7 @@ fn build(store: &Store, files: &[(&str, Leaf)]) -> Result<FileRef> {
         entries.push(Entry {
             name: dir.to_owned(),
             exec: false,
-            content: build(store, &children)?,
+            content: build(&children, save)?,
         });
         i = end;
     }
@@ -153,7 +158,7 @@ fn build(store: &Store, files: &[(&str, Leaf)]) -> Result<FileRef> {
         bail!("{:?} is both a file and a directory", pair[0].name);
     }
     let size = entries.iter().map(|e| e.content.size).sum();
-    let id = store.write(&Tree { entries }.encode())?;
+    let id = save(&Tree { entries }.encode())?;
     Ok(FileRef {
         kind: Kind::Tree,
         id,
@@ -189,6 +194,8 @@ mod tests {
         .collect();
         let root = write_tree(&repo.store, &snapshot).unwrap();
         assert_eq!(flatten(&repo, &root).unwrap(), snapshot);
+        let files: Vec<(&str, Leaf)> = snapshot.iter().map(|(p, l)| (p.as_str(), *l)).collect();
+        assert_eq!(tree_id(&files).unwrap(), root);
         assert_eq!(
             repo.tree(&root)
                 .unwrap()

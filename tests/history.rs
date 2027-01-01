@@ -14,6 +14,29 @@ use common::*;
 const PAST_THE_INDEX_LOCK_PATIENCE: Duration = Duration::from_secs(31);
 
 #[test]
+fn status_across_a_tree_large_enough_to_walk_on_every_core() {
+    let r = repo();
+    for i in 0..1200 {
+        let dir = r.root.join(format!("shards/{:02}", i % 40));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{i}.json")), format!("{{\"i\": {i}}}\n")).unwrap();
+    }
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Shards"]);
+    assert!(ok(&r.root, &["status"]).contains("working tree clean"));
+
+    fs::write(r.root.join("shards/07/7.json"), "{}\n").unwrap();
+    fs::remove_file(r.root.join("shards/08/8.json")).unwrap();
+    fs::write(r.root.join("shards/09/new.json"), "{}\n").unwrap();
+    assert_eq!(
+        ok(&r.root, &["status", "-s"]),
+        " M shards/07/7.json\n D shards/08/8.json\n?? shards/09/new.json\n"
+    );
+    ok(&r.root, &["add", "shards/07/7.json"]);
+    assert!(ok(&r.root, &["status", "-s"]).starts_with("M  shards/07/7.json\n"));
+}
+
+#[test]
 fn commits_and_history() {
     let r = repo();
     fs::write(r.root.join("config.yaml"), "lr: 1e-3\n").unwrap();
@@ -313,4 +336,53 @@ fn an_interrupted_init_can_be_finished() {
     fs::create_dir_all(shipped.join(".baros")).unwrap();
     fs::write(shipped.join(".baros/config"), "[remote \"origin\"]\n").unwrap();
     assert!(fails(&shipped, &["init"]).contains("did not make, with config in it"));
+}
+
+#[test]
+fn log_follows_one_model_through_the_history() {
+    let r = repo();
+    let models = r.root.join("models");
+    fs::create_dir(&models).unwrap();
+    let commit = |message: &str| {
+        ok(&r.root, &["add", "."]);
+        ok(&r.root, &["commit", "-m", message]);
+    };
+    fs::write(models.join("extractor.bin"), noise(1 << 20, 10)).unwrap();
+    fs::write(models.join("classifier.bin"), noise(1 << 20, 20)).unwrap();
+    commit("Both models");
+    fs::write(models.join("classifier.bin"), noise(1 << 20, 30)).unwrap();
+    commit("Retrain the classifier");
+    fs::write(r.root.join("notes.txt"), "lr 3e-4\n").unwrap();
+    commit("Notes");
+    fs::write(models.join("extractor.bin"), noise(1 << 20, 40)).unwrap();
+    commit("Retrain the extractor");
+    fs::remove_file(models.join("extractor.bin")).unwrap();
+    commit("Retire the extractor");
+
+    let messages = |args: &[&str]| -> Vec<String> {
+        ok(&models, args)
+            .lines()
+            .map(|l| {
+                let rest = l.split_once(' ').unwrap().1;
+                rest.split_once(") ").map_or(rest, |(_, m)| m).to_owned()
+            })
+            .collect()
+    };
+    assert_eq!(
+        messages(&["log", "--oneline", "--", "extractor.bin"]),
+        [
+            "Retire the extractor",
+            "Retrain the extractor",
+            "Both models"
+        ]
+    );
+    assert_eq!(
+        messages(&["log", "--oneline", "-n", "1", "--", "classifier.bin"]),
+        ["Retrain the classifier"]
+    );
+    assert_eq!(
+        messages(&["log", "--oneline", "HEAD~2", "--", "."]),
+        ["Retrain the classifier", "Both models"]
+    );
+    assert!(messages(&["log", "--oneline", "--", "missing.bin"]).is_empty());
 }

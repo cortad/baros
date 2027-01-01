@@ -95,7 +95,7 @@ fn refs(repo: &Repo, problems: &mut Vec<String>) -> Result<Vec<(String, Link)>> 
         Err(e) => problems.push(format!("{e:#}")),
     }
     for (prefix, node) in REFS {
-        for name in files_below(&repo.dir, prefix)? {
+        for name in files_below(&repo.common, prefix)? {
             match repo.read_listed_ref(&name) {
                 Ok(Some(id)) => out.push((name, Link::Object(id, node))),
                 Ok(None) => {}

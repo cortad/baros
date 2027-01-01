@@ -9,7 +9,7 @@ use crate::index::{Index, Stat, is_exec};
 use crate::object::FileRef;
 use crate::pool;
 use crate::repo::Repo;
-use crate::snapshot::{Snapshot, flatten};
+use crate::snapshot::{Leaf, Snapshot, flatten, tree_id};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Change {
@@ -87,15 +87,30 @@ pub fn status(repo: &Repo) -> Result<Status> {
     }
     status.unstaged.sort_by(|a, b| a.1.cmp(&b.1));
 
-    let head = match repo.head_commit()? {
-        Some(id) => flatten(repo, &repo.commit(&id)?.tree)?,
-        None => Snapshot::new(),
-    };
-    status.staged = changes(&head, &index.snapshot());
+    status.staged = staged(repo, &index)?;
     if !refreshed.is_empty() {
         remember_stats(repo, &refreshed)?;
     }
     Ok(status)
+}
+
+/// What the index changes from the last commit. An index that still holds exactly the last
+/// commit's tree, as it does after a commit or a checkout, is found out from the ids alone,
+/// without reading a tree.
+fn staged(repo: &Repo, index: &Index) -> Result<Vec<(Change, String)>> {
+    let Some(head) = repo.head_commit()? else {
+        return Ok(changes(&Snapshot::new(), &index.snapshot()));
+    };
+    let tree = repo.commit(&head)?.tree;
+    let files: Vec<(&str, Leaf)> = index
+        .entries
+        .iter()
+        .map(|(path, entry)| (path.as_str(), entry.leaf))
+        .collect();
+    if tree_id(&files).ok() == Some(tree) {
+        return Ok(Vec::new());
+    }
+    Ok(changes(&flatten(repo, &tree)?, &index.snapshot()))
 }
 
 /// Saves stat data for files that were hashed and found unchanged, so the next command can
