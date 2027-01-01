@@ -14,6 +14,11 @@ use config::{Aws, Credentials, credentials, endpoint_host, env, profile_value};
 use request::{Method, Reply};
 use sign::encode;
 
+/// Objects at least this large are looked up before they are sent. A lookup costs one round
+/// trip, and a push run again after a failure then skips the chunks it stored the first time
+/// instead of uploading them again.
+const LOOK_FIRST: usize = 64 << 10;
+
 /// A remote in an S3-compatible bucket: AWS S3, Cloudflare R2, MinIO and the rest that honour
 /// conditional writes. Refs move with `If-Match` on the ETag the writer last read, new keys are
 /// written with `If-None-Match: *`, so no server or database is needed between writers.
@@ -173,6 +178,9 @@ impl Remote for Bucket {
     }
 
     fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
+        if bytes.len() >= LOOK_FIRST && self.exists(key)? {
+            return Ok(());
+        }
         let absent = [("if-none-match", "*")];
         let reply = self.request(Method::Put, &self.url(Some(key), &[]), &absent, bytes)?;
         if reply.status == 412 {
