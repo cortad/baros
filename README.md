@@ -228,8 +228,8 @@ baros reads your name and email address from `BAROS_AUTHOR_NAME` and
 repository's configuration, then to your `git` configuration, and then to
 your login name with no email address. When it uses your login name,
 `commit`, `merge`, `pull` and `run` print a line on stderr naming it, with
-the commands to set your own, before writing anything. `run` prints it
-before its command starts.
+the commands to set your own, before writing anything that carries it.
+`run` prints it before its command starts.
 
 The email address always comes from the same place as the name, so
 `BAROS_AUTHOR_EMAIL` is read only when `BAROS_AUTHOR_NAME` is set.
@@ -524,19 +524,47 @@ baros looks for the region in the following order.
 
 If the bucket is in another region, baros reports which region to set.
 
-baros looks for credentials in the following order.
+baros looks for credentials in the following order. The active profile
+is `AWS_PROFILE`, or `default`.
 
 1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, along with
    `AWS_SESSION_TOKEN` if present
 2. The active profile's keys in `~/.aws/credentials`
 3. The active profile's `credential_process`
-4. The active profile's single sign-on, after `aws sso login`
-5. `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, only for buckets
-   on AWS. This is how an EKS pod gets its service account's role, so
-   baros prints the `AWS_ROLE_ARN` it signs as on stderr.
+4. The active profile's IAM Identity Center login, through its
+   `sso_session` or `sso_start_url`, after `aws sso login`
+5. `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, only when the
+   bucket's endpoint is a host under `amazonaws.com` or
+   `amazonaws.com.cn`. This is how an EKS pod gets its service account's role, so baros
+   prints the `AWS_ROLE_ARN` it signs as on stderr.
+
+A key pair is used only when both keys are set. With one alone, baros
+goes on to the next source. baros reads a profile's keys from
+`~/.aws/credentials` only, not from `~/.aws/config`.
 
 If none of these supplies keys, baros stops with `no S3 credentials`.
-It never uses container credentials or an EC2 instance role.
+It never uses container credentials or an EC2 instance role, so on ECS,
+EKS with Pod Identity or an EC2 instance, give it keys in one of the
+ways above.
+
+Temporary keys are renewed 5 minutes before they expire, so a long push
+outlives them. A `credential_process` helper can ask for a second factor
+on the terminal.
+
+For an Identity Center login, baros reads the token that `aws sso login`
+caches but does not renew it. When the login expires, run `aws sso login`
+again.
+
+baros refuses an `AWS_PROFILE` that neither file has, and a profile
+that gets its keys through `role_arn`, `credential_source` or
+`web_identity_token_file`. It does not read the login that `aws login`
+caches. For these profiles, have the AWS CLI hand over the keys through
+a profile of its own, and point `AWS_PROFILE` at it:
+
+```ini
+[profile baros]
+credential_process = aws configure export-credentials --profile your-profile --format process
+```
 
 Set `AWS_ENDPOINT_URL_S3` to the endpoint of your object store to use
 R2, MinIO, or another S3-compatible service. Bucket names containing
