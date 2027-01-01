@@ -39,6 +39,15 @@ pub fn tools() -> Vec<Tool> {
             store: &[".baros"],
         },
         Tool {
+            name: "baros (baseline)",
+            needs: "baros-baseline",
+            init: steps(&["baros-baseline init"]),
+            save: |_| steps(&["baros-baseline add .", "baros-baseline commit -m v"]),
+            status: steps(&["baros-baseline status -s"]),
+            checkout: |rev| steps(&[&format!("baros-baseline checkout {rev}")]),
+            store: &[".baros"],
+        },
+        Tool {
             name: "git",
             needs: "git",
             init: steps(&["git init -q -b main"]),
@@ -85,21 +94,31 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
+/// Whether a tool can run here. `baros (baseline)` is another build of baros, measured beside this
+/// one on the same machine, and runs when `BAROS_BASELINE` names its binary.
 pub fn installed(tool: &Tool) -> bool {
-    tool.needs == "baros"
-        || match tool.needs {
-            "git-lfs" => Command::new("git").args(["lfs", "version"]).output(),
-            program => Command::new(program).arg("--version").output(),
+    match tool.needs {
+        "baros" => true,
+        "baros-baseline" => {
+            std::env::var_os("BAROS_BASELINE").is_some_and(|p| Path::new(&p).is_file())
         }
-        .is_ok_and(|o| o.status.success())
+        "git-lfs" => Command::new("git")
+            .args(["lfs", "version"])
+            .output()
+            .is_ok_and(|o| o.status.success()),
+        program => Command::new(program)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success()),
+    }
 }
 
 pub fn run_all(dir: &Path, steps: &Steps) {
     for argv in steps {
-        let program = if argv[0] == "baros" {
-            env!("CARGO_BIN_EXE_baros")
-        } else {
-            &argv[0]
+        let program = match argv[0].as_str() {
+            "baros" => env!("CARGO_BIN_EXE_baros").to_owned(),
+            "baros-baseline" => std::env::var("BAROS_BASELINE").unwrap(),
+            other => other.to_owned(),
         };
         let out = Command::new(program)
             .args(&argv[1..])
