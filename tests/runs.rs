@@ -45,6 +45,8 @@ fn runs_record_metrics_outcomes_and_outputs() {
             && show.contains("lr = 1e-3")
     );
 
+    let usage = fails(&r.root, &["compare", ids[0]]);
+    assert!(usage.contains("<run-or-rev> <run-or-rev>..."), "{usage}");
     let compare = ok(&r.root, &["compare", ids[1], ids[0]]);
     assert!(compare.contains("lr") && compare.contains("1e-3") && compare.contains("exit 7"));
 
@@ -125,6 +127,52 @@ fn checking_out_a_run_gives_back_the_files_it_ran_on() {
     assert!(said(&r.root, &["runs", "-d", &id]).contains(&format!("deleted run {id}")));
     assert!(ok(&r.root, &["runs"]).is_empty());
     assert!(fails(&r.root, &["runs", "-d", &id]).contains("see `baros runs`"));
+}
+
+#[test]
+fn a_token_in_the_message_is_masked_in_the_run_and_its_outputs() {
+    let r = repo();
+    let token = format!("hf_{}", "a".repeat(34));
+    let message = format!("retry with {token}");
+    let err = said(
+        &r.root,
+        &[
+            "run",
+            "-m",
+            &message,
+            "-o",
+            "out",
+            "--",
+            "sh",
+            "-c",
+            "echo x > out",
+        ],
+    );
+    assert!(
+        err.contains("masked in the record: a value shaped like an access token"),
+        "{err}"
+    );
+    let id = ok(&r.root, &["runs"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    for kept in [
+        ok(&r.root, &["show", &id]),
+        ok(&r.root, &["log", "--oneline", &id]),
+    ] {
+        assert!(
+            kept.contains("retry with ***") && !kept.contains(&token),
+            "{kept}"
+        );
+    }
+}
+
+#[test]
+fn outputs_that_never_appear_are_named_in_the_warning() {
+    let r = repo();
+    let err = said(&r.root, &["run", "-o", "out", "-o", "logs", "--", "true"]);
+    assert!(err.contains("none of the outputs out, logs exist"), "{err}");
 }
 
 #[test]

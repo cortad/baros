@@ -12,8 +12,9 @@ use crate::output::clean;
 use crate::repo::{DIR, Repo};
 
 /// The files on disk under `specs`: everything the walk finds outside `.baros`, `.git` and what
-/// `.barosignore` excludes, plus tracked files the ignore rules hide, which stay tracked. Files
-/// a killed baros left half written, which carry its temporary prefix, are never listed.
+/// `.barosignore` excludes, plus tracked files the ignore rules hide, which stay tracked. `.git`
+/// is left out as a file too, the pointer git leaves in a worktree or a submodule. Files a
+/// killed baros left half written, which carry its temporary prefix, are never listed.
 pub(super) fn scan(
     repo: &Repo,
     index: &Index,
@@ -36,10 +37,10 @@ pub(super) fn scan(
                 return false;
             };
             let Some(rel) = rel.to_str() else { return true };
-            if entry.file_type().is_some_and(|t| t.is_dir())
-                && matches!(entry.file_name().to_str(), Some(DIR | ".git"))
-            {
-                return false;
+            match entry.file_name().to_str() {
+                Some(".git") => return false,
+                Some(DIR) if entry.file_type().is_some_and(|t| t.is_dir()) => return false,
+                _ => {}
             }
             rel.is_empty()
                 || filter_specs
