@@ -175,6 +175,12 @@ pub enum Command {
         #[arg(long, value_enum)]
         prefer: Option<Side>,
     },
+    /// Work on several branches at once, each in a working tree of its own that shares this
+    /// repository's history, runs and remotes
+    Worktree {
+        #[command(subcommand)]
+        action: Option<WorktreeAction>,
+    },
     /// List, add or remove remotes
     Remote {
         #[command(subcommand)]
@@ -207,6 +213,32 @@ pub enum Command {
         url: String,
         /// Where to put the copy; named after the remote when left out
         path: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum WorktreeAction {
+    /// Make a working tree at <path> and check out a branch there: a new one with -b, or an
+    /// existing one no other working tree has; a new branch named after <path> when neither
+    /// is given
+    Add {
+        /// A new or empty directory
+        path: PathBuf,
+        /// A branch, a revision or a run to check out; HEAD when left out
+        rev: Option<String>,
+        /// Create this branch at <rev> and check it out
+        #[arg(short = 'b', value_name = "branch")]
+        branch: Option<String>,
+    },
+    /// List the working trees and what each has checked out
+    List,
+    /// Delete a working tree's files and forget it; its branch and its runs stay
+    Remove {
+        /// The working tree's directory
+        path: PathBuf,
+        /// Remove it even with uncommitted changes or files baros does not track
+        #[arg(short, long)]
+        force: bool,
     },
 }
 

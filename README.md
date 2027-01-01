@@ -113,6 +113,41 @@ is cut short this way still writes its record.
 
 For the full list of commands, see `baros --help`.
 
+### Working on several branches at once
+
+`baros worktree add` checks out a branch in a directory of its own. The
+working trees of a repository share its history, runs, and remotes. Each
+has its own `HEAD`, index, and files, so several people or agents can work
+on their own branches at the same time.
+
+```sh
+baros worktree add ../wider -b wider
+cd ../wider
+```
+
+With `-b`, the branch is new and starts at `HEAD`, or at a revision given
+after the path. Without `-b`, `baros worktree add <path> <branch>` checks
+out an existing branch, and any other revision is checked out with `HEAD`
+detached. With neither, the branch is named after the directory.
+
+A branch can be checked out in only one working tree at a time. If you
+try to switch to a branch or delete one that another working tree has
+checked out, baros names that working tree.
+
+`baros worktree list` shows each working tree with the commit and branch
+it has checked out. `baros worktree remove <path>` deletes the files of a
+working tree and forgets it. Its branch and its runs stay. Unless you pass
+`--force`, it refuses while the working tree has uncommitted changes or
+any file baros doesn't track, including ignored files.
+
+In [examples/agents](examples/agents/run.sh), four agents train the same
+model at once, each on a branch of its own, and the run with the lowest
+loss is merged into `main`.
+
+If a working tree sits inside another one, the outer one leaves it out of
+`status` and `add`. The same goes for any directory that holds a
+repository of its own.
+
 ### Switching branches and restoring files
 
 `baros switch` and `baros checkout` refuse to proceed if there are
@@ -530,6 +565,8 @@ a file in different ways, the merge stops.
 You can resolve such conflicts by choosing which side's files to keep
 with `--prefer ours` or `--prefer theirs`.
 
+On one machine, each agent can work in a working tree of its own (see
+[Working on several branches at once](#working-on-several-branches-at-once)).
 Agents can also share one working tree. `add`, `checkout`, `diff`
 against the working tree, and the snapshot `baros run` takes of the
 tracked files hold a lock on the working tree for as long as they run,

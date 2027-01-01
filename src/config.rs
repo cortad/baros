@@ -94,7 +94,7 @@ impl Config {
                 text.push_str(&format!("\t{key} = {value}\n"));
             }
         }
-        write_atomic_in(&repo.dir.join("config"), text.as_bytes(), true)
+        write_atomic_in(&repo.common.join("config"), text.as_bytes(), true)
             .context("cannot write config")
     }
 }

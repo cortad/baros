@@ -4,6 +4,7 @@ mod experiments;
 mod files;
 mod history;
 mod remotes;
+mod worktrees;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -83,6 +84,7 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
         )?,
         Command::Compare { subjects } => experiments::compare(&open()?, &subjects)?,
         Command::Merge { rev, prefer } => branches::merge(&open()?, &rev, prefer)?,
+        Command::Worktree { action } => worktrees::worktree(&open()?, &cwd, action)?,
         Command::Remote { action } => remotes::remote(&open()?, &cwd, action)?,
         Command::Push { remote, branch } => {
             remotes::push(&open()?, remote.as_deref(), branch.as_deref())?

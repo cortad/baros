@@ -30,8 +30,11 @@ pub fn branch(repo: &Repo, name: Option<&str>, start: Option<&str>, delete: bool
     let full = format!("refs/heads/{name}");
     let _lock = repo.lock()?;
     if delete {
-        if repo.head()? == Head::Branch(name.to_owned()) {
-            bail!("cannot delete {name}: it is checked out; switch to another branch first");
+        if let Some(holder) = repo.holder(name)? {
+            if holder.dir == repo.dir {
+                bail!("cannot delete {name}: it is checked out; switch to another branch first");
+            }
+            bail!("cannot delete {}", holder.refusal(name));
         }
         let was = repo
             .read_ref(&full)?
@@ -77,8 +80,14 @@ pub fn switch(repo: &Repo, name: &str, create: bool, local: Local) -> Result<()>
     };
     let head = Head::Branch(name.to_owned());
     let again = repo.head()? == head;
+    let free = || match repo.holder(name)? {
+        Some(holder) if holder.dir != repo.dir => bail!(holder.refusal(name)),
+        _ => Ok(()),
+    };
+    free()?;
     let files = flatten(repo, &repo.commit(&target)?.tree)?;
     place(repo, &files, &head, local, || {
+        free()?;
         if repo.read_ref(&full)? != Some(target) {
             bail!(
                 "{name} moved while switching; `baros switch --force {name}` checks out where it is now"
@@ -190,6 +199,13 @@ fn abandoned(repo: &Repo) -> Result<Option<Id>> {
     }
     for run in all_runs(repo)? {
         tips.extend(run.version.into_iter().chain(run.output));
+    }
+    for tree in repo.worktrees()? {
+        if let Head::Detached(other) = tree.head
+            && tree.dir != repo.dir
+        {
+            tips.push(other);
+        }
     }
     Ok((!reachable(repo, tips)?.contains(&id)).then_some(id))
 }
