@@ -26,8 +26,20 @@ checkpoints.
 
 ## Installation
 
-baros runs on Linux and macOS and ships as a single executable. Prebuilt
-binaries are available with [each release](https://github.com/cortad/baros/releases).
+baros runs on Linux and macOS and ships as a single executable. Build the
+latest release from source with Cargo (Rust 1.89 or newer):
+
+```sh
+cargo install --locked --git https://github.com/cortad/baros --tag v0.2.2
+```
+
+To build the newest, unreleased code on `main` instead:
+
+```sh
+cargo install --locked --git https://github.com/cortad/baros
+```
+
+Prebuilt binaries are available with [each release](https://github.com/cortad/baros/releases).
 The Linux binaries need glibc 2.34 or newer.
 
 Each archive comes with a `.sha256` file. Check the download against it
@@ -38,12 +50,6 @@ sha256sum -c baros-<tag>-<target>.tar.gz.sha256
 ```
 
 On macOS, use `shasum -a 256 -c` instead.
-
-You can also build and install baros from source with Cargo.
-
-```sh
-cargo install --locked --git https://github.com/cortad/baros
-```
 
 ## Getting started
 
@@ -57,6 +63,17 @@ baros init
 baros add train.py data
 baros status
 baros commit -m "Add training script and dataset"
+```
+
+baros records the author of each commit as `user.name` and `user.email` from
+`baros config`, or from git's configuration if those are not set, or else your
+login name with no email address, and baros says so when it does. The author
+is not verified. To choose them, set them once in each repository after
+`baros init`. See [Author information](#author-information).
+
+```sh
+baros config user.name "Your Name"
+baros config user.email you@example.com
 ```
 
 You can create a branch to try a different way of preparing the data.
@@ -208,7 +225,11 @@ it points to.
 
 baros reads your name and email address from `BAROS_AUTHOR_NAME` and
 `BAROS_AUTHOR_EMAIL`, falling back to `user.name` and `user.email` in the
-repository's configuration, then to your `git` configuration.
+repository's configuration, then to your `git` configuration, and then to
+your login name with no email address. When it uses your login name,
+`commit`, `merge`, `pull` and `run` print a line on stderr naming it, with
+the commands to set your own, before writing anything that carries it.
+`run` prints it before its command starts.
 
 The email address always comes from the same place as the name, so
 `BAROS_AUTHOR_EMAIL` is read only when `BAROS_AUTHOR_NAME` is set.
@@ -250,7 +271,52 @@ command passes through to the caller.
 When you push, the remote receives every run it doesn't have yet. Each
 run brings its record (command line, message, parameters, metrics,
 author, and host name), the tracked files as they were when it started,
-including uncommitted edits, and any outputs it kept.
+and any outputs it kept.
+
+Tracked files whose content differs from the commit the run started from
+are the run's uncommitted edits. A push keeps their content on the
+machine the run was made on. Someone who fetches the run sees its
+record and can compare it with other runs and versions; `compare` shows
+a large edited file's size and where its edits stayed. Checking the run
+out or merging it needs the edits, and so does a diff of an edited file
+of 256 KiB or more. Without them, the command fails with a message that
+names the run, the files, the machine they stayed on, and who can send
+them.
+
+To share the edits of one run, name it:
+
+```sh
+baros push --with-edits <run>
+```
+
+Repeat `--with-edits` to name several runs. It works for runs the remote
+already has, and sends only edits this repository holds. After every
+push, baros lists the runs whose edits it kept and the runs whose edits it
+sent, with the paths of the files. A run you fetched without its edits is
+listed with the machine they stayed on, since no push of yours can send
+them.
+
+A tag or branch at a run's outputs, a commit made on top of them, or a
+run started from them would send the edits along with the rest of the
+outputs commit. In that case the push stops and names each such run, its
+files and the tag, branch or run that reaches them, with one command that
+names them all. Check the files, then run that command, or delete the
+tag or run, or push another branch. The run is what lets a push see that
+the outputs commit holds edits, so `baros runs --delete` keeps a run with
+uncommitted edits while a tag, a branch, another run or a working tree's
+detached HEAD reaches its outputs, even after `--with-edits` sent them to
+one remote. Delete that tag, branch or run, or check out a branch in that
+working tree, first.
+
+The remote still receives the name, size and content hash of each edited
+file. Anyone who can read the remote can test guesses against the hash,
+so a short or guessable value, such as a password, a short key or a
+flag, can be recovered from it. A long random token can't. Keep
+credentials in the environment rather than in tracked files.
+
+Versions of baros before 0.2.2 sent uncommitted edits in full. Runs
+pushed with those versions carry their edits on the remote, and no
+command removes them. If one of them held a credential, revoke it.
 
 Before writing the record, baros replaces the values of arguments and
 parameters whose names indicate credentials with `***`. It also masks
@@ -260,8 +326,8 @@ The command itself receives its original arguments.
 The `-m` message of a run is prose, where a word such as `token` names
 no credential, so baros masks only values in it that have the form of a
 known access token. baros stores file contents as they are, so a
-credential written into a tracked file reaches the remote with the run,
-even if you never commit it.
+credential in a committed file, or in an output the run kept, reaches
+the remote as it is.
 
 A secret with neither a name nor a known shape, such as a bare password
 argument, is kept as given. Pass such secrets through the environment,
@@ -467,6 +533,12 @@ baros clone /shared/experiments
 creates the directory if it doesn't exist, and writes a small marker
 there before saving the remote.
 
+A remote holds every object whole. Chunks that your repository keeps as
+deltas (see [How it works](#how-it-works)) are decoded before they are
+uploaded, and `fetch` and `clone` store what they download whole. A
+remote takes as much space for a series of checkpoints as the chunks of
+every version you push.
+
 For an object store, use an `s3://` URL in place of the directory.
 
 ```sh
@@ -503,12 +575,47 @@ baros looks for the region in the following order.
 
 If the bucket is in another region, baros reports which region to set.
 
-For credentials, baros first looks for `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, along with `AWS_SESSION_TOKEN` if present.
-It then falls back to the active profile in `~/.aws/credentials`.
+baros looks for credentials in the following order. The active profile
+is `AWS_PROFILE`, or `default`.
 
-baros does not read credentials from single sign-on, instance roles,
-or `credential_process`.
+1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, along with
+   `AWS_SESSION_TOKEN` if present
+2. The active profile's keys in `~/.aws/credentials`
+3. The active profile's `credential_process`
+4. The active profile's IAM Identity Center login, through its
+   `sso_session` or `sso_start_url`, after `aws sso login`
+5. `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`, only when the
+   bucket's endpoint is a host under `amazonaws.com` or
+   `amazonaws.com.cn`. This is how an EKS pod gets its service account's role, so baros
+   prints the `AWS_ROLE_ARN` it signs as on stderr.
+
+A key pair is used only when both keys are set. With one alone, baros
+goes on to the next source. baros reads a profile's keys from
+`~/.aws/credentials` only, not from `~/.aws/config`.
+
+If none of these supplies keys, baros stops with `no S3 credentials`.
+It never uses container credentials or an EC2 instance role, so on ECS,
+EKS with Pod Identity or an EC2 instance, give it keys in one of the
+ways above.
+
+Temporary keys are renewed 5 minutes before they expire, so a long push
+outlives them. A `credential_process` helper can ask for a second factor
+on the terminal.
+
+For an Identity Center login, baros reads the token that `aws sso login`
+caches but does not renew it. When the login expires, run `aws sso login`
+again.
+
+baros refuses an `AWS_PROFILE` that neither file has, and a profile
+that gets its keys through `role_arn`, `credential_source` or
+`web_identity_token_file`. It does not read the login that `aws login`
+caches. For these profiles, have the AWS CLI hand over the keys through
+a profile of its own, and point `AWS_PROFILE` at it:
+
+```ini
+[profile baros]
+credential_process = aws configure export-credentials --profile your-profile --format process
+```
 
 Set `AWS_ENDPOINT_URL_S3` to the endpoint of your object store to use
 R2, MinIO, or another S3-compatible service. Bucket names containing
@@ -532,6 +639,10 @@ commits, trees, lists of chunks, and run records. The contents of the files
 stay on the remote until a checkout or a push to another remote needs
 them.
 
+To check out a run on your laptop that ran on uncommitted edits, first
+send those edits from the training machine with
+`baros push --with-edits <run>`.
+
 `clone` is equivalent to initializing a repository, fetching its history,
 and checking out `main`, or the first branch if the remote has no `main`.
 
@@ -540,7 +651,8 @@ or if one name is nested under the other, `fetch` skips the conflicting
 reference and prints a warning naming the other one. For example,
 `trial` conflicts with both `Trial` and `trial/one`.
 
-`pull` stops if `fetch` skipped the reference for the current branch.
+`pull` stops if `fetch` skipped the reference for the branch it brings in:
+the one named after the remote, or else the current branch.
 `clone` fails if it skipped the remote's `main`.
 
 You can also fetch from one remote and push to another without checking
@@ -548,7 +660,8 @@ out every version in between. If the destination is missing chunks that
 your repository has left on other remotes, baros fetches them from
 those remotes, keeps a local copy, and tells you how many it downloaded.
 The destination receives the complete contents of the files in
-the history you push.
+the history you push, except the uncommitted edits of runs, which follow
+the rules in [What gets shared](#what-gets-shared).
 
 ### Concurrent pushes
 
@@ -566,6 +679,9 @@ branch in the meantime, baros asks you to pull.
 baros pull
 baros push
 ```
+
+`baros pull origin` brings the current branch's namesake on `origin` into
+it, and `baros pull origin main` brings in `origin`'s `main` instead.
 
 Both `pull` and `merge` fast-forward when possible. Otherwise, baros
 merges the two histories file by file and creates a merge commit. A file
@@ -600,6 +716,24 @@ identical chunks found in different files.
 
 baros uses a gear hash in the style of FastCDC, with a minimum chunk size
 of 256 KiB, an average of 1 MiB, and a maximum of 4 MiB.
+
+Between two checkpoints of one training run, every weight changes a
+little, so the two versions share no chunks. For a file of 256 KiB or
+more, baros stores each new chunk as a delta against the previous version
+of the same file: the version the index held when you ran `add`, or when
+a run stored its outputs. The chunk's bytes are XORed with the previous
+version's bytes at the same offset, then split into four byte planes by
+offset modulo 4. This puts the sign and exponent bytes of little-endian
+32-bit and 16-bit floats together, and those bytes rarely change. Each
+plane is compressed with zstd. A delta is kept only if it takes at most
+7/8 of the chunk; otherwise the chunk is stored whole.
+
+A delta keeps the id of the chunk it stands for. Reading one decodes it
+and checks the result against that id. Reading a chunk decodes at most 16
+deltas, counting those its base needs in turn, and a chunk whose delta
+would need more is stored whole. Deltas exist only in your repository's
+`.baros/objects`. A checkpoint saved under a new name each time, such as
+`step-1000.pt`, has no previous version and is stored whole.
 
 Chunks, trees, commits, and run records are immutable objects, each stored
 once under its BLAKE3 hash. Objects are written using an atomic rename
@@ -700,6 +834,60 @@ from the root of the baros repository.
 
 ```sh
 BAROS_BENCH_MB=1024 cargo bench --bench commands
+```
+
+### A training run's checkpoints
+
+How much space does a series of checkpoints from one training run take,
+when every weight changes from one checkpoint to the next?
+
+The [checkpoint benchmark](benches/checkpoints/main.rs) trains a GPT of
+1.3M parameters (4 layers, 160 dimensions, 4 heads, context 64) from
+scratch on the bytes of baros's own sources. It uses AdamW and the
+learning rate schedule nanoGPT uses for a small character-level model.
+It saves a checkpoint every 100 steps for 1000 steps, in two forms:
+safetensors with the weights, and a PyTorch file with the weights and
+the optimizer state, laid out the way `torch.save` writes it. Each tool
+commits the ten checkpoints one after another at the same path, then
+checks out every version. The benchmark compares each checkout with the
+original checkpoint byte for byte.
+
+These results are from one run on a Mac (macOS, Darwin 25.5). git with
+LFS and DVC were not installed there, so they are missing from the
+table. The baros 0.2.1 column is the release before deltas, which stores
+every version whole. Times compare only within this run.
+
+| 10 checkpoints | baros | baros 0.2.1 | git |
+|---|---:|---:|---:|
+| safetensors, weights, 4.9 MiB each, 49.2 MiB in all: stored | 42.2 MiB | 49.2 MiB | 45.8 MiB |
+| time to commit a checkpoint, median | 68 ms | 30 ms | 169 ms |
+| time to check out a version, median | 42 ms | 23 ms | 37 ms |
+| time to check out a version, slowest | 52 ms | 25 ms | 37 ms |
+| PyTorch, weights and Adam state, 14.8 MiB each, 148.0 MiB in all: stored | 129.0 MiB | 148.0 MiB | 136.1 MiB |
+| time to commit a checkpoint, median | 160 ms | 41 ms | 411 ms |
+| time to check out a version, median | 55 ms | 25 ms | 85 ms |
+| time to check out a version, slowest | 66 ms | 26 ms | 101 ms |
+
+With deltas, baros stored 14% less than 0.2.1 for the safetensors
+series and 13% less for the PyTorch series, and 8% and 5% less than
+git. The saving is small. After 100 steps of AdamW, the XOR of the low
+two bytes of each 32-bit weight does not compress at all. Most of the
+saving comes from the plane of sign and exponent bytes, which the XOR
+turns mostly into zeros.
+
+Deltas cost time. A commit took about twice as long as with 0.2.1 for
+the safetensors series and about four times as long for the PyTorch
+series, and still less than half as long as with git. A checkout took
+about twice as long as with 0.2.1. For the safetensors series, git's
+checkouts were faster than baros's.
+
+To run this benchmark, install git, git-lfs, and DVC, then run the
+following from the root of the baros repository. Set
+`BAROS_BASELINE` to the path of another baros binary to add a column
+for it.
+
+```sh
+cargo bench --bench checkpoints
 ```
 
 ## Name

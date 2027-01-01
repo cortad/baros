@@ -1,7 +1,7 @@
 use std::collections::HashSet;
-use std::fs::{self, Permissions};
+use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -12,7 +12,7 @@ use super::status::{Status, status};
 use crate::chunk;
 use crate::fs::temp_file;
 use crate::index::{Entry, Index, Stat, is_exec};
-use crate::object::{FileRef, Kind, List};
+use crate::object::{FileRef, Kind};
 use crate::output::clean;
 use crate::pool;
 use crate::repo::{Head, Repo};
@@ -127,11 +127,19 @@ pub fn checkout(
     for dir in &way.emptied {
         remove_empty_tree(&repo.root.join(dir)).with_context(|| format!("cannot remove {dir}"))?;
     }
-    let written = pool::map(pool::cores(), &writes, |&(path, leaf)| {
+    let write = |&(path, leaf): &(&String, &Leaf), workers| {
         unchanged(path)?;
-        write_file(repo, &leaf.content, leaf.exec, path)
+        write_file(repo, &leaf.content, leaf.exec, path, workers)
             .with_context(|| format!("cannot write {path}"))
-    });
+    };
+    // Files go on every core at once, and the cores left over go to the chunks of chunked files:
+    // a lone checkpoint gets every core, and many chunked files get one each, as before.
+    let chunked = writes
+        .iter()
+        .filter(|(_, leaf)| leaf.content.kind == Kind::List)
+        .count();
+    let per_file = (pool::cores() / chunked.max(1)).max(1);
+    let written = pool::map(pool::cores(), &writes, |w| write(w, per_file));
 
     repo.store.persist()?;
     let _lock = repo.lock()?;
@@ -304,7 +312,15 @@ fn remove_empty_tree(dir: &Path) -> io::Result<()> {
     }
 }
 
-pub fn write_file(repo: &Repo, content: &FileRef, exec: bool, path: &str) -> Result<Stat> {
+/// Writes one file of the working tree from the store, the chunks of a chunked one on up to
+/// `workers` threads.
+pub fn write_file(
+    repo: &Repo,
+    content: &FileRef,
+    exec: bool,
+    path: &str,
+    workers: usize,
+) -> Result<Stat> {
     refuse_links(&repo.root, path)?;
     let dest = repo.root.join(path);
     let dir = dest
@@ -316,13 +332,7 @@ pub fn write_file(repo: &Repo, content: &FileRef, exec: bool, path: &str) -> Res
     let written = (|| -> Result<()> {
         match content.kind {
             Kind::Blob => file.write_all(&repo.store.read(&content.id)?)?,
-            Kind::List => {
-                let mut buf = Vec::with_capacity(chunk::MAX_SIZE);
-                for (id, _) in List::decode(&repo.store.read(&content.id)?)?.chunks {
-                    repo.store.read_into(&id, &mut buf)?;
-                    file.write_all(&buf)?;
-                }
-            }
+            Kind::List => write_chunks(repo, content, &file, workers)?,
             Kind::Tree => bail!("a tree is not a file"),
         }
         if exec {
@@ -339,6 +349,44 @@ pub fn write_file(repo: &Repo, content: &FileRef, exec: bool, path: &str) -> Res
     Ok(Stat::of(&fs::metadata(&dest)?))
 }
 
+/// Writes the chunks of a chunked file at their offsets on up to `workers` threads, each chunk
+/// checked against its hash as it is read. Workers take every n-th chunk, so the writes move
+/// through the file together.
+fn write_chunks(repo: &Repo, content: &FileRef, file: &File, workers: usize) -> Result<()> {
+    let list = repo.list(&content.id)?;
+    let mut placed = Vec::with_capacity(list.chunks.len());
+    let mut end: u64 = 0;
+    for (id, len) in list.chunks {
+        placed.push((id, end, len));
+        end = end.checked_add(len).with_context(|| {
+            format!("{} lists more bytes than a file holds", content.id.short())
+        })?;
+    }
+    if end != content.size {
+        bail!(
+            "{} lists {end} bytes of chunks for a file of {}",
+            content.id.short(),
+            content.size
+        );
+    }
+    file.set_len(end)?;
+    let workers = workers.clamp(1, placed.len().max(1));
+    let shares: Vec<usize> = (0..workers).collect();
+    pool::map(workers, &shares, |&first| -> Result<()> {
+        let mut buf = Vec::with_capacity(chunk::MAX_SIZE);
+        for &(id, at, len) in placed.iter().skip(first).step_by(workers) {
+            repo.store.read_into(&id, &mut buf)?;
+            if buf.len() as u64 != len {
+                bail!("chunk {} is not the size its list gives", id.short());
+            }
+            file.write_all_at(&buf, at)?;
+        }
+        Ok(())
+    })
+    .into_iter()
+    .collect()
+}
+
 fn prune_empty_dirs(root: &Path, removed: &Path) {
     let mut dir = removed.parent();
     while let Some(d) = dir.filter(|d| *d != root) {
@@ -346,5 +394,36 @@ fn prune_empty_dirs(root: &Path, removed: &Path) {
             break;
         }
         dir = d.parent();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_whose_size_disagrees_with_its_chunks_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::init(dir.path()).unwrap();
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let bytes: Vec<u8> = (0..8 << 20)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            })
+            .collect();
+        let mut content =
+            chunk::digest(&bytes[..], |id, chunk| repo.store.insert(id, chunk)).unwrap();
+        assert_eq!(content.kind, Kind::List);
+        content.size += 1;
+        let refused = write_file(&repo, &content, false, "model.bin", 2).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("bytes of chunks for a file of"),
+            "{refused:#}"
+        );
+        assert!(!dir.path().join("model.bin").exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

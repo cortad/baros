@@ -1,10 +1,11 @@
-//! Properties of the chunker, the object formats and the masking that hold for any input,
+//! Properties of the chunker, the object formats, deltas and the masking that hold for any input,
 //! checked on generated cases.
 
 use proptest::collection::{btree_map, vec};
 use proptest::prelude::*;
 
 use baros::chunk::{self, MAX_SIZE, MIN_SIZE};
+use baros::delta::{self, Base, Frame};
 use baros::id::Id;
 use baros::object::{Commit, Entry, FileRef, Kind, List, Signature, Tree, check_name};
 use baros::redact::redact;
@@ -68,7 +69,8 @@ proptest! {
             for c in rest {
                 prop_assert!((MIN_SIZE..=MAX_SIZE).contains(&c.len()), "a chunk of {}", c.len());
             }
-            prop_assert!(!last.is_empty() && last.len() <= MAX_SIZE);
+            // An empty file is one empty chunk.
+            prop_assert!((!last.is_empty() || len == 0) && last.len() <= MAX_SIZE);
         }
     }
 
@@ -105,11 +107,60 @@ proptest! {
     }
 
     #[test]
-    fn lists_decode_to_what_was_encoded(chunks in vec((any::<[u8; 32]>(), any::<u64>()), 0..64)) {
+    fn lists_decode_to_what_was_encoded(
+        chunks in vec((any::<[u8; 32]>(), 1..=MAX_SIZE as u64), 0..64),
+    ) {
         let list = List {
             chunks: chunks.into_iter().map(|(seed, len)| (Id::of(&seed), len)).collect(),
         };
         prop_assert_eq!(List::decode(&list.encode()).unwrap(), list);
+    }
+
+    #[test]
+    fn deltas_decode_to_the_chunk_they_encode(
+        seed: u64,
+        len in 1usize..256 << 10,
+        share in 0.0..=1.0f64,
+        offset in 0u64..1 << 40,
+        flips in vec(any::<usize>(), 0..64),
+    ) {
+        let base_bytes = noise(len, seed);
+        let mut chunk = base_bytes.clone();
+        for flip in flips {
+            chunk[flip % len] ^= flip as u8 | 1;
+        }
+        let base = Base {
+            kind: Kind::List,
+            id: Id::of(&seed.to_le_bytes()),
+            offset,
+            len: ((len as f64 * share) as usize).max(1),
+        };
+        let frame = delta::encode(&chunk, &base, &base_bytes[..base.len]).unwrap();
+        let parsed = Frame::parse(&frame).unwrap();
+        prop_assert_eq!(parsed.base, base);
+        let mut out = Vec::new();
+        parsed.apply(&base_bytes[..base.len], &mut out).unwrap();
+        prop_assert_eq!(out, chunk);
+    }
+
+    #[test]
+    fn a_damaged_delta_is_refused_or_decodes_to_its_stated_length(
+        seed: u64,
+        len in 1usize..64 << 10,
+        at: usize,
+        byte: u8,
+    ) {
+        let chunk = noise(len, seed);
+        let base = Base { kind: Kind::Blob, id: Id::of(b"base"), offset: 3, len };
+        let mut frame = delta::encode(&chunk, &base, &noise(len, !seed)).unwrap();
+        let at = at % frame.len();
+        frame[at] = byte;
+        if let Ok(parsed) = Frame::parse(&frame) {
+            let mut out = Vec::new();
+            if parsed.apply(&vec![0; parsed.base.len], &mut out).is_ok() {
+                prop_assert_eq!(out.len(), parsed.len);
+            }
+        }
     }
 
     #[test]

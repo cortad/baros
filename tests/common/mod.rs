@@ -85,6 +85,37 @@ pub fn repo() -> Repo {
     Repo { _dir: dir, root }
 }
 
+/// Ana's repository with a config and a checkpoint, pushed to a shared directory remote, and
+/// Bo's clone of it.
+pub fn remote_pair() -> (TempDir, PathBuf, PathBuf, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared").display().to_string();
+    let ana = dir.path().join("ana");
+    fs::create_dir(&ana).unwrap();
+    ok(&ana, &["init"]);
+    fs::write(ana.join("config.yaml"), "lr: 1e-3\n").unwrap();
+    fs::write(ana.join("weights.bin"), noise(6 << 20, 9)).unwrap();
+    ok(&ana, &["add", "."]);
+    ok(&ana, &["commit", "-m", "Baseline"]);
+    ok(&ana, &["remote", "add", "origin", &shared]);
+    ok(&ana, &["push"]);
+    ok(dir.path(), &["clone", &shared, "bo"]);
+    let bo = dir.path().join("bo");
+    (dir, ana, bo, shared)
+}
+
+/// How many objects in the store at `store` hold `needle`.
+pub fn objects_holding(store: &Path, needle: &[u8]) -> usize {
+    fs::read_dir(store.join("objects"))
+        .unwrap()
+        .flat_map(|fanout| fs::read_dir(fanout.unwrap().path()).unwrap())
+        .filter(|object| {
+            let bytes = fs::read(object.as_ref().unwrap().path()).unwrap();
+            bytes.windows(needle.len()).any(|w| w == needle)
+        })
+        .count()
+}
+
 pub fn objects(root: &Path) -> usize {
     fs::read_dir(root.join(".baros/objects"))
         .unwrap()

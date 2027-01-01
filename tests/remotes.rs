@@ -3,26 +3,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use tempfile::TempDir;
-
 use common::*;
-
-fn remote_pair() -> (TempDir, PathBuf, PathBuf, String) {
-    let dir = tempfile::tempdir().unwrap();
-    let shared = dir.path().join("shared").display().to_string();
-    let ana = dir.path().join("ana");
-    fs::create_dir(&ana).unwrap();
-    ok(&ana, &["init"]);
-    fs::write(ana.join("config.yaml"), "lr: 1e-3\n").unwrap();
-    fs::write(ana.join("weights.bin"), noise(6 << 20, 9)).unwrap();
-    ok(&ana, &["add", "."]);
-    ok(&ana, &["commit", "-m", "Baseline"]);
-    ok(&ana, &["remote", "add", "origin", &shared]);
-    ok(&ana, &["push"]);
-    ok(dir.path(), &["clone", &shared, "bo"]);
-    let bo = dir.path().join("bo");
-    (dir, ana, bo, shared)
-}
 
 #[test]
 fn clone_checks_out_the_files() {
@@ -415,4 +396,22 @@ fn a_clone_skips_branches_that_nest_in_another_case() {
         .unwrap()
         .count();
     assert_eq!(tracked, 1);
+}
+
+#[test]
+fn pull_names_the_remotes_branch_as_git_does() {
+    let (_dir, ana, bo, _) = remote_pair();
+    fs::write(bo.join("batch.yaml"), "batch: 64\n").unwrap();
+    ok(&bo, &["add", "batch.yaml"]);
+    ok(&bo, &["commit", "-m", "Batch size"]);
+    ok(&bo, &["push"]);
+
+    ok(&ana, &["switch", "-c", "sweep"]);
+    ok(&ana, &["pull", "origin", "main"]);
+    assert_eq!(
+        fs::read_to_string(ana.join("batch.yaml")).unwrap(),
+        "batch: 64\n"
+    );
+    assert!(fails(&ana, &["pull", "origin", "nothing"]).contains("no branch named nothing"));
+    assert!(fails(&ana, &["pull", "origin", "../x"]).contains("not a valid name"));
 }

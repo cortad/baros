@@ -1,17 +1,21 @@
 //! Times baros, git, git with LFS and DVC on the same files, and prints a Markdown table.
 //!
-//! `cargo bench` uses a 1 GiB checkpoint; set `BAROS_BENCH_MB` for another size. Tools that
-//! are not installed are left out. Each tool works in its own temporary directory, deleted
+//! `cargo bench` uses a 1 GiB checkpoint; set `BAROS_BENCH_MB` for another size, and
+//! `BAROS_BASELINE` to add a column for another baros binary (see `support`). Tools that are not
+//! installed are left out. Each tool works in its own temporary directory, deleted
 //! before the next one starts. Every cell is the median of three repetitions, and the rows
 //! that commit into an empty repository start each repetition from a new one.
 
-use std::fs::{self, File};
+use std::fs;
 use std::io::{Seek, SeekFrom, Write};
 use std::path::Path;
-use std::process::Command;
-use std::time::Instant;
 
 use tempfile::TempDir;
+
+#[path = "support/mod.rs"]
+mod support;
+
+use support::{Tool, installed, noise, run_all, seconds, size, stored, timed, tools, write_noise};
 
 const SMALL_FILES: usize = 10_000;
 const SMALL_SIZE: usize = 4096;
@@ -21,83 +25,6 @@ const REPEATS: usize = 3;
 /// The checkpoint before the last edit and after it. Checking them out in turn replaces the
 /// file every time.
 const VERSIONS: [&str; 2] = ["main~1", "main"];
-
-type Steps = Vec<Vec<String>>;
-
-fn steps(lines: &[&str]) -> Steps {
-    lines
-        .iter()
-        .map(|line| line.split(' ').map(str::to_owned).collect())
-        .collect()
-}
-
-struct Tool {
-    name: &'static str,
-    needs: &'static str,
-    init: Steps,
-    save: fn(&str) -> Steps,
-    status: Steps,
-    checkout: fn(&str) -> Steps,
-    store: &'static [&'static str],
-}
-
-fn tools() -> Vec<Tool> {
-    vec![
-        Tool {
-            name: "baros",
-            needs: "baros",
-            init: steps(&["baros init"]),
-            save: |_| steps(&["baros add .", "baros commit -m v"]),
-            status: steps(&["baros status -s"]),
-            checkout: |rev| steps(&[&format!("baros checkout {rev}")]),
-            store: &[".baros"],
-        },
-        Tool {
-            name: "git",
-            needs: "git",
-            init: steps(&["git init -q -b main"]),
-            save: |_| steps(&["git add .", "git commit -q -m v"]),
-            status: steps(&["git status -s"]),
-            checkout: |rev| steps(&[&format!("git checkout -q {rev}")]),
-            store: &[".git"],
-        },
-        Tool {
-            name: "git with LFS",
-            needs: "git-lfs",
-            init: steps(&[
-                "git init -q -b main",
-                "git lfs install --local",
-                "git lfs track *.bin",
-            ]),
-            save: |_| steps(&["git add .", "git commit -q -m v"]),
-            status: steps(&["git status -s"]),
-            checkout: |rev| steps(&[&format!("git checkout -q {rev}")]),
-            store: &[".git"],
-        },
-        Tool {
-            name: "DVC",
-            needs: "dvc",
-            init: steps(&["git init -q -b main", "dvc init -q"]),
-            save: |target| {
-                let dvc_file = format!("{target}.dvc");
-                vec![
-                    vec!["dvc".into(), "add".into(), "-q".into(), target.into()],
-                    vec!["git".into(), "add".into(), dvc_file, ".gitignore".into()],
-                    vec![
-                        "git".into(),
-                        "commit".into(),
-                        "-q".into(),
-                        "-m".into(),
-                        "v".into(),
-                    ],
-                ]
-            },
-            status: steps(&["dvc status"]),
-            checkout: |rev| steps(&[&format!("git checkout -q {rev}"), "dvc checkout -q"]),
-            store: &[".dvc/cache", ".git"],
-        },
-    ]
-}
 
 fn main() {
     let mb: usize = std::env::var("BAROS_BENCH_MB")
@@ -125,15 +52,6 @@ fn main() {
         let cells: Vec<&str> = columns.iter().map(|c| c[i].as_str()).collect();
         println!("| {label} | {} |", cells.join(" | "));
     }
-}
-
-fn installed(tool: &Tool) -> bool {
-    tool.needs == "baros"
-        || match tool.needs {
-            "git-lfs" => Command::new("git").args(["lfs", "version"]).output(),
-            program => Command::new(program).arg("--version").output(),
-        }
-        .is_ok_and(|o| o.status.success())
 }
 
 fn measure(tool: &Tool, mb: usize) -> Vec<String> {
@@ -205,42 +123,6 @@ fn write_shards(root: &Path) {
     }
 }
 
-fn run_all(dir: &Path, steps: &Steps) {
-    for argv in steps {
-        let program = if argv[0] == "baros" {
-            env!("CARGO_BIN_EXE_baros")
-        } else {
-            &argv[0]
-        };
-        let out = Command::new(program)
-            .args(&argv[1..])
-            .current_dir(dir)
-            .env("BAROS_AUTHOR_NAME", "bench")
-            .env("GIT_AUTHOR_NAME", "bench")
-            .env("GIT_AUTHOR_EMAIL", "bench@example.com")
-            .env("GIT_COMMITTER_NAME", "bench")
-            .env("GIT_COMMITTER_EMAIL", "bench@example.com")
-            .env("DVC_NO_ANALYTICS", "1")
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{argv:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-}
-
-fn stored(root: &Path, tool: &Tool) -> u64 {
-    tool.store.iter().map(|dir| du(&root.join(dir))).sum()
-}
-
-fn timed(f: impl FnOnce()) -> f64 {
-    let start = Instant::now();
-    f();
-    start.elapsed().as_secs_f64()
-}
-
 fn median_time(mut f: impl FnMut(usize)) -> f64 {
     median(repeat(|n| timed(|| f(n))))
 }
@@ -252,55 +134,4 @@ fn repeat<T>(f: impl FnMut(usize) -> T) -> Vec<T> {
 fn median<T: PartialOrd + Copy>(mut samples: Vec<T>) -> T {
     samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
     samples[samples.len() / 2]
-}
-
-fn seconds(s: f64) -> String {
-    if s < 1.0 {
-        format!("{:.0} ms", s * 1000.0)
-    } else {
-        format!("{s:.2} s")
-    }
-}
-
-fn size(bytes: usize) -> String {
-    match bytes {
-        b if b >= 1 << 30 => format!("{:.1} GiB", b as f64 / f64::from(1 << 30)),
-        b if b >= 1 << 20 => format!("{:.1} MiB", b as f64 / f64::from(1 << 20)),
-        b => format!("{} KiB", b >> 10),
-    }
-}
-
-fn du(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !meta.is_dir() {
-        return meta.len();
-    }
-    fs::read_dir(path)
-        .unwrap()
-        .map(|e| du(&e.unwrap().path()))
-        .sum()
-}
-
-fn noise(len: usize, seed: u64) -> Vec<u8> {
-    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
-    let mut out = Vec::with_capacity(len);
-    while out.len() < len {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        out.extend_from_slice(&state.to_le_bytes());
-    }
-    out.truncate(len);
-    out
-}
-
-fn write_noise(path: &Path, len: usize, seed: u64) {
-    let mut file = File::create(path).unwrap();
-    let block = 8 << 20;
-    for i in 0..len.div_ceil(block) {
-        file.write_all(&noise(block.min(len - i * block), seed + i as u64))
-            .unwrap();
-    }
 }

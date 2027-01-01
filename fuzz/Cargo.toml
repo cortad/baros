@@ -2,6 +2,7 @@
 name = "baros-fuzz"
 version = "0.0.0"
 publish = false
+license = "MIT OR Apache-2.0"
 edition = "2024"
 
 [package.metadata]
@@ -30,6 +31,13 @@ bench = false
 [[bin]]
 name = "commit"
 path = "fuzz_targets/commit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "delta"
+path = "fuzz_targets/delta.rs"
 test = false
 doc = false
 bench = false

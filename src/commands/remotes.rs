@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 
 use crate::cli::RemoteAction;
 use crate::merge::{Side, current_branch};
-use crate::output::{count, size};
+use crate::output::{clean, count, size};
 use crate::remote::{self, Fetched};
 use crate::repo::{Repo, check_ref_name};
 
@@ -59,8 +59,8 @@ pub fn remote(repo: &Repo, cwd: &Path, action: Option<RemoteAction>) -> Result<(
     Ok(())
 }
 
-pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>) -> Result<()> {
-    let pushed = remote::push(repo, name, branch)?;
+pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>, share: &[String]) -> Result<()> {
+    let pushed = remote::push(repo, name, branch, share)?;
     if pushed.brought > 0 {
         eprintln!(
             "downloaded {} here from other remotes first, since this remote lacked them",
@@ -79,6 +79,22 @@ pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>) -> Result<()>
         count(pushed.runs, "run"),
         count(pushed.tags, "tag")
     );
+    for (run, paths) in &pushed.shared {
+        eprintln!(
+            "sent run {run}'s uncommitted edits to {}",
+            clean(&paths.join(", "))
+        );
+    }
+    for (run, paths) in &pushed.kept {
+        eprintln!(
+            "kept run {run}'s uncommitted edits to {} on this machine; `{} --with-edits {run}` sends them",
+            clean(&paths.join(", ")),
+            pushed.again
+        );
+    }
+    for line in &pushed.elsewhere {
+        eprintln!("{line}");
+    }
     for key in &pushed.conflicts {
         eprintln!("warning: the remote already has a different {key}; rename yours to publish it");
     }
@@ -108,11 +124,21 @@ pub fn fetch(repo: &Repo, name: Option<&str>) -> Result<()> {
 
 /// Fetches, then merges. What the fetch dropped is printed first, so a merge that stops still
 /// shows the commits those refs named.
-pub fn pull(repo: &Repo, name: Option<&str>, prefer: Option<Side>) -> Result<()> {
+pub fn pull(
+    repo: &Repo,
+    name: Option<&str>,
+    theirs: Option<&str>,
+    prefer: Option<Side>,
+) -> Result<()> {
+    if let Some(theirs) = theirs {
+        check_ref_name(theirs)?;
+    }
     let branch = current_branch(repo)?;
     let fetched = remote::fetch(repo, name)?;
     print_dropped(&fetched);
-    print_merged(remote::merge_fetched(repo, &fetched, &branch, prefer)?);
+    let theirs = theirs.unwrap_or(&branch);
+    let merged = remote::merge_fetched(repo, &fetched, &branch, theirs, prefer)?;
+    print_merged(merged);
     Ok(())
 }
 

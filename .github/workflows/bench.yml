@@ -6,6 +6,12 @@ on:
       megabytes:
         description: Size of the checkpoint in MiB
         default: "1024"
+      workload-megabytes:
+        description: Size of the base model and the dataset in the workloads, in MiB
+        default: "256"
+      baseline:
+        description: A commit on main, as a branch, a tag cut from main or a full commit id, whose baros to measure beside this one as "baros (baseline)"
+        default: ""
 
 permissions:
   contents: read
@@ -13,7 +19,7 @@ permissions:
 jobs:
   bench:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,15 +33,39 @@ jobs:
           "$RUNNER_TEMP/dvc/bin/pip" install --require-hashes --only-binary :all: -r benches/build-requirements.txt
           "$RUNNER_TEMP/dvc/bin/pip" install --require-hashes --only-binary :all: --no-binary antlr4-python3-runtime --no-build-isolation -r benches/dvc-requirements.txt
           echo "$RUNNER_TEMP/dvc/bin" >> "$GITHUB_PATH"
+      - name: Build the baseline
+        if: inputs.baseline != ''
+        env:
+          BASELINE: ${{ inputs.baseline }}
+        run: |
+          git fetch --no-tags --depth 1 origin -- "$BASELINE"
+          sha=$(git rev-parse 'FETCH_HEAD^{commit}')
+          git fetch --no-tags --unshallow origin main
+          git merge-base --is-ancestor "$sha" FETCH_HEAD || { echo "baseline $sha is not on main" >&2; exit 1; }
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$sha"
+          cargo build --release --locked --manifest-path "$RUNNER_TEMP/baseline/Cargo.toml" --target-dir "$RUNNER_TEMP/baseline-target"
+          echo "BAROS_BASELINE=$RUNNER_TEMP/baseline-target/release/baros" >> "$GITHUB_ENV"
+          echo "BASELINE_SHA=$sha" >> "$GITHUB_ENV"
       - name: Describe the runner
         run: |
           {
             echo "$(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p'), $(free -g | awk '/^Mem:/ {print $2}') GiB of memory"
             echo "$(git --version), $(git lfs version | cut -d' ' -f1), DVC $(dvc --version)"
+            if [ -n "${BASELINE_SHA:-}" ]; then echo "baros (baseline) is main's $BASELINE_SHA"; fi
+            echo "$(df -h --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ') free on the disk the benchmarks use"
             echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run
         env:
           BAROS_BENCH_MB: ${{ inputs.megabytes }}
+          TMPDIR: ${{ runner.temp }}
         shell: bash
         run: cargo bench --locked --bench commands | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run the workloads
+        env:
+          BAROS_WORKLOAD_MB: ${{ inputs.workload-megabytes }}
+          TMPDIR: ${{ runner.temp }}
+        shell: bash
+        run: |
+          echo >> "$GITHUB_STEP_SUMMARY"
+          cargo bench --locked --bench workloads | tee -a "$GITHUB_STEP_SUMMARY"

@@ -85,6 +85,36 @@ fn list_dir(
 /// Replaces `target` with `bytes` so that readers see either the old file or the whole new one.
 /// `durable` also waits until the bytes and the rename have reached the disk.
 pub fn write_atomic(target: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
+    write_then(target, bytes, durable, |tmp| fs::rename(tmp, target))
+}
+
+/// Creates `target` with `bytes`, whole or not at all, and leaves it as it is when it already
+/// exists. Creates missing parent directories first. Nothing waits for the disk.
+pub fn create_atomic_in(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let create = || {
+        write_then(target, bytes, false, |tmp| {
+            match fs::hard_link(tmp, target) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
+                _ => fs::remove_file(tmp),
+            }
+        })
+    };
+    match create() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(target.parent().unwrap_or(Path::new(".")))?;
+            create()
+        }
+        created => created,
+    }
+}
+
+/// Writes `bytes` to a temporary file beside `target`, then hands its path to `place`.
+fn write_then(
+    target: &Path,
+    bytes: &[u8],
+    durable: bool,
+    place: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = target.parent().unwrap_or(Path::new("."));
     let (mut file, tmp) = temp_file(dir)?;
     let written = file
@@ -97,7 +127,7 @@ pub fn write_atomic(target: &Path, bytes: &[u8], durable: bool) -> io::Result<()
                 Ok(())
             }
         })
-        .and_then(|()| fs::rename(&tmp, target));
+        .and_then(|()| place(&tmp));
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
     }

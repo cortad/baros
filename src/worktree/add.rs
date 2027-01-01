@@ -3,7 +3,7 @@ use std::fs::{self, Metadata};
 use anyhow::{Result, bail};
 
 use super::scan::scan;
-use super::{Spec, covered, covers, store};
+use super::{Spec, covered, covers, deltas, store};
 use crate::index::{Entry, Index, Stat, is_exec};
 use crate::output::clean;
 use crate::pool;
@@ -40,11 +40,17 @@ pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
             })
         })
         .collect();
+    let deltas = deltas(repo)?;
     let stored = pool::map(
         pool::cores(),
         &stale,
         |&(path, meta)| -> Result<(String, Entry)> {
-            let content = store(repo, path, meta)?;
+            let was = before
+                .entries
+                .get(path)
+                .map(|e| e.leaf.content)
+                .filter(|_| deltas);
+            let content = store(repo, path, meta, was)?;
             Ok((
                 path.clone(),
                 Entry {

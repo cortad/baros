@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use anyhow::{Context, Result};
 
 use crate::id::Id;
-use crate::object::{Kind, List, Run};
+use crate::object::{Kind, Run};
 use crate::repo::Repo;
 
 /// Enough parallel requests to keep a bucket busy; a local directory does not mind.
@@ -18,6 +18,16 @@ pub(super) enum Node {
     List,
     Chunk,
     Run,
+}
+
+impl Node {
+    pub(super) fn of(kind: Kind) -> Node {
+        match kind {
+            Kind::Tree => Node::Tree,
+            Kind::List => Node::List,
+            Kind::Blob => Node::Chunk,
+        }
+    }
 }
 
 pub(super) fn object_key(id: &Id) -> String {
@@ -45,16 +55,10 @@ pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node
             .tree(id)?
             .entries
             .into_iter()
-            .map(|e| {
-                let node = match e.content.kind {
-                    Kind::Tree => Node::Tree,
-                    Kind::List => Node::List,
-                    Kind::Blob => Node::Chunk,
-                };
-                (e.content.id, node)
-            })
+            .map(|e| (e.content.id, Node::of(e.content.kind)))
             .collect(),
-        Node::List => List::decode(&repo.store.read(id)?)?
+        Node::List => repo
+            .list(id)?
             .chunks
             .into_iter()
             .map(|(c, _)| (c, Node::Chunk))
@@ -69,14 +73,7 @@ pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node
                     .map(|c| (c, Node::Commit)),
             );
             if let Some(series) = run.series {
-                out.push((
-                    series.id,
-                    if series.kind == Kind::List {
-                        Node::List
-                    } else {
-                        Node::Chunk
-                    },
-                ));
+                out.push((series.id, Node::of(series.kind)));
             }
             out
         }

@@ -8,10 +8,9 @@ use super::{Remote, missing_hint, named, open, url};
 use crate::history::reachable;
 use crate::id::Id;
 use crate::merge::{Merged, Side, fast_forward, merge_into_head};
-use crate::object::{Kind, List, check_run_id};
+use crate::object::check_run_id;
 use crate::pool;
 use crate::repo::{Head, Repo, check_ref_name, clashes};
-use crate::snapshot::Snapshot;
 
 pub struct Fetched {
     pub remote: String,
@@ -29,7 +28,8 @@ pub struct Fetched {
 
 /// Brings in the remote's branches, runs and tags with their history: commits, trees, chunk
 /// lists and run records. File contents stay on the remote until a checkout needs them, so a
-/// fetch costs the size of the history, whatever the size of the checkpoints in it.
+/// fetch costs the size of the history, whatever the size of the checkpoints in it. A list the
+/// remote lacks, as it lacks those of a run's uncommitted edits, is left out the same way.
 pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
     let name = named(repo, remote_name)?;
     let location = url(repo, &name)?;
@@ -247,10 +247,15 @@ fn download(
             .map(|(id, _)| *id)
             .filter(|id| !repo.store.contains(id))
             .collect();
-        for result in pool::map(TRANSFERS, &missing, |id| get_object(repo, remote, id)) {
-            result?;
+        let got = pool::map(TRANSFERS, &missing, |id| get_object(repo, remote, id));
+        let mut lacking = HashSet::new();
+        for (id, got) in missing.iter().zip(got) {
+            if !got? {
+                lacking.insert(*id);
+            }
         }
-        count += missing.len();
+        count += missing.len() - lacking.len();
+        level.retain(|(id, node)| *node != Node::List || !lacking.contains(id));
         let mut next = Vec::new();
         for (id, node) in &level {
             next.extend(children(repo, id, *node)?);
@@ -260,7 +265,8 @@ fn download(
     Ok(count)
 }
 
-fn get_object(repo: &Repo, remote: &dyn Remote, id: &Id) -> Result<bool> {
+/// Stores the remote's copy of object `id`, returning false when the remote has none.
+pub(super) fn get_object(repo: &Repo, remote: &dyn Remote, id: &Id) -> Result<bool> {
     let Some(bytes) = remote.get(&object_key(id))? else {
         return Ok(false);
     };
@@ -271,93 +277,32 @@ fn get_object(repo: &Repo, remote: &dyn Remote, id: &Id) -> Result<bool> {
     Ok(true)
 }
 
-/// Downloads the chunks `files` need that are not stored here, trying each remote in turn.
-pub fn fill(repo: &Repo, files: &Snapshot) -> Result<()> {
-    let mut missing = Vec::new();
-    let mut seen = HashSet::new();
-    for leaf in files.values() {
-        let chunks = match leaf.content.kind {
-            Kind::List => List::decode(&repo.store.read(&leaf.content.id)?)?
-                .chunks
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect(),
-            _ => vec![leaf.content.id],
-        };
-        missing.extend(
-            chunks
-                .into_iter()
-                .filter(|id| seen.insert(*id) && !repo.store.contains(id)),
-        );
-    }
-    download_chunks(repo, missing)
-}
-
-pub(super) fn download_chunks(repo: &Repo, mut missing: Vec<Id>) -> Result<()> {
-    if missing.is_empty() {
-        return Ok(());
-    }
-    let config = repo.config()?;
-    let mut names = config.names("remote", "url");
-    names.sort_by_key(|n| *n != "origin");
-    let mut unreachable = Vec::new();
-    for name in names {
-        let location = url(repo, name)?;
-        let remote = match open(&location, missing_hint(&location)) {
-            Ok(remote) => remote,
-            Err(e) => {
-                unreachable.push(format!("{name}: {e:#}"));
-                continue;
-            }
-        };
-        let found = pool::map(TRANSFERS, &missing, |id| {
-            get_object(repo, remote.as_ref(), id)
-        });
-        let mut still = Vec::new();
-        for (id, found) in missing.iter().zip(found) {
-            if !found? {
-                still.push(*id);
-            }
-        }
-        missing = still;
-        if missing.is_empty() {
-            return Ok(());
-        }
-    }
-    if !unreachable.is_empty() {
-        bail!(
-            "{} chunks are not stored here, and the remotes that could have them did not answer:\n  {}",
-            missing.len(),
-            unreachable.join("\n  ")
-        );
-    }
-    bail!(
-        "{} chunks are not stored here and no remote has them; add the remote that has them with `baros remote add`",
-        missing.len()
-    )
-}
-
-/// The second half of a pull: merges the remote's version of `branch`, which HEAD names, into
-/// it, as `fetched` left that version here.
+/// The second half of a pull: merges the remote's branch `theirs`, as `fetched` left it here,
+/// into `branch`, which HEAD names.
 pub fn merge_fetched(
     repo: &Repo,
     fetched: &Fetched,
     branch: &str,
+    theirs: &str,
     prefer: Option<Side>,
 ) -> Result<Merged> {
     let name = &fetched.remote;
-    let tracking = format!("refs/remotes/{name}/{branch}");
+    let tracking = format!("refs/remotes/{name}/{theirs}");
     if let Some((_, why)) = fetched.skipped.iter().find(|(key, _)| *key == tracking) {
-        bail!("cannot bring in {name}'s {branch}: {why}");
+        bail!("cannot bring in {name}'s {theirs}: {why}");
     }
-    let theirs = repo.read_ref(&tracking)?.with_context(|| {
-        format!("{name} has no branch named {branch}; `baros push` publishes it there")
+    let id = repo.read_ref(&tracking)?.with_context(|| {
+        if theirs == branch {
+            format!("{name} has no branch named {theirs}; `baros push` publishes it there")
+        } else {
+            format!("{name} has no branch named {theirs}")
+        }
     })?;
     merge_into_head(
         repo,
         branch,
-        &theirs,
-        &format!("Merge {name}/{branch} into {branch}"),
+        &id,
+        &format!("Merge {name}/{theirs} into {branch}"),
         prefer,
     )
 }
