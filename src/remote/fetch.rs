@@ -162,18 +162,41 @@ fn clashing(repo: &Repo, updates: &[(String, Id)]) -> Result<HashMap<String, Str
             .filter(|(name, _)| name.starts_with(&inside))
             .map(|(_, names)| ("nests with", names[0]));
         if let Some((how, other)) = case.or(above).or(below) {
-            let place = if here.contains(other) {
-                "here"
-            } else {
-                "on the remote"
-            };
-            clashes.insert(
-                key.clone(),
-                format!("{how} {other} {place}; rename or delete one of them to bring it in"),
-            );
+            clashes.insert(key.clone(), clash(key, how, other, here.contains(other)));
         }
     }
     Ok(clashes)
+}
+
+/// Why `key` is left out for `other`. Two branches of one remote can only be sorted out on the
+/// remote, since no command here deletes a remote branch or the ref that tracks it.
+fn clash(key: &str, how: &str, other: &str, other_here: bool) -> String {
+    let Some((remote, branch, theirs)) = branches_of_one_remote(key, other) else {
+        let place = if other_here { "here" } else { "on the remote" };
+        return format!("{how} {other} {place}; rename or delete one of them to bring it in");
+    };
+    if other_here {
+        format!(
+            "{remote} has both {branch} and {theirs}, and {theirs} is already tracked here; remove {branch} from the remote to stop skipping it"
+        )
+    } else {
+        format!(
+            "{remote} has both {branch} and {theirs}; remove one of them from the remote to bring it in"
+        )
+    }
+}
+
+/// The remote and the two branch names, when `key` and `other` track branches of one remote.
+fn branches_of_one_remote<'a>(
+    key: &'a str,
+    other: &'a str,
+) -> Option<(&'a str, &'a str, &'a str)> {
+    let (remote, branch) = key.strip_prefix("refs/remotes/")?.split_once('/')?;
+    let theirs = other
+        .strip_prefix("refs/remotes/")?
+        .strip_prefix(remote)?
+        .strip_prefix('/')?;
+    Some((remote, branch, theirs))
 }
 
 /// Downloads the structure below `roots`, level by level, in parallel: every commit, tree, list
@@ -407,7 +430,11 @@ mod tests {
         let clashes = clashing(&repo, &updates).unwrap();
         assert!(clashes["refs/tags/V1"].starts_with("differs only in case from refs/tags/v1 here"));
         assert!(clashes["refs/tags/NEW"].contains("refs/tags/new on the remote"));
-        assert!(clashes["refs/remotes/o/dev/x"].starts_with("nests with refs/remotes/o/dev here"));
+        assert_eq!(
+            clashes["refs/remotes/o/dev/x"],
+            "o has both dev/x and dev, and dev is already tracked here; remove dev/x from the remote to stop skipping it"
+        );
+        assert!(clashes["refs/remotes/o/Main"].starts_with("o has both Main and main, and main"));
         let mut skipped: Vec<String> = clashes.into_keys().collect();
         skipped.sort();
         assert_eq!(
