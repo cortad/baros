@@ -113,6 +113,47 @@ is cut short this way still writes its record.
 
 For the full list of commands, see `baros --help`.
 
+### Working on several branches at once
+
+`baros worktree add` checks out a branch in a directory of its own. The
+working trees of a repository share its history, runs, and remotes. Each
+has its own `HEAD`, index, and files, so several people or agents can work
+on their own branches at the same time.
+
+```sh
+baros worktree add ../wider -b wider
+cd ../wider
+```
+
+With `-b`, the branch is new and starts at `HEAD`, or at a revision given
+after the path. Without `-b`, `baros worktree add <path> <branch>` checks
+out an existing branch, and any other revision is checked out with `HEAD`
+detached. With neither, baros checks out the branch named after the
+directory, and creates it at `HEAD` if it doesn't exist.
+
+A branch can be checked out in only one working tree at a time. If you
+try to switch to a branch or delete one that another working tree has
+checked out, baros names that working tree.
+
+`baros worktree list` shows each working tree with the commit and branch
+it has checked out. `baros worktree remove <path>` deletes the files of a
+working tree and forgets it. Its branch and its runs stay. Unless you pass
+`--force`, it refuses while the working tree has uncommitted changes or
+any file baros doesn't track, including ignored files.
+
+In [examples/agents](examples/agents/run.sh), four agents train the same
+model at once, each on a branch of its own, and the run with the lowest
+loss is merged into `main`. To try it, put `baros` and `python3` on your
+`PATH` and run `sh examples/agents/run.sh`.
+
+If you move a working tree, the next baros command you run in it records
+where it is now. If you move the main working tree, the trees added to it
+stop working until it is back where it was.
+
+If a working tree sits inside another one, the outer one leaves it out of
+`status` and `add`. The same goes for any directory that holds a
+repository of its own.
+
 ### Switching branches and restoring files
 
 `baros switch` and `baros checkout` refuse to proceed if there are
@@ -336,6 +377,16 @@ baros runs
 baros runs main
 ```
 
+To rank runs by a metric, pass `--sort` with its name. Each run is ranked
+by the last value it reported. The smallest value comes first, or the
+largest if the name starts with `-`. Runs that didn't report the metric
+come last, and if no run reported it, baros says so.
+
+```sh
+baros runs --sort loss -n 5
+baros runs --sort=-eval/accuracy
+```
+
 Use the run IDs from the listing to inspect a run or compare several
 of them side by side.
 
@@ -372,6 +423,14 @@ Otherwise, baros restores the files as they were when the run started,
 including any uncommitted edits. `HEAD` is detached at the commit the
 run started from, and the edits appear in `baros status` as changes to
 be committed.
+
+To bring a run into the current branch, merge it. `baros merge <run>`
+merges the commit that holds its outputs, or the version it ran on if it
+kept none.
+
+```console
+$ baros merge <run>
+```
 
 To delete one or more runs from the current repository, use `-d`.
 
@@ -513,6 +572,8 @@ a file in different ways, the merge stops.
 You can resolve such conflicts by choosing which side's files to keep
 with `--prefer ours` or `--prefer theirs`.
 
+On one machine, each agent can work in a working tree of its own (see
+[Working on several branches at once](#working-on-several-branches-at-once)).
 Agents can also share one working tree. `add`, `checkout`, `diff`
 against the working tree, and the snapshot `baros run` takes of the
 tracked files hold a lock on the working tree for as long as they run,

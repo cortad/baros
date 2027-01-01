@@ -30,8 +30,11 @@ pub fn branch(repo: &Repo, name: Option<&str>, start: Option<&str>, delete: bool
     let full = format!("refs/heads/{name}");
     let _lock = repo.lock()?;
     if delete {
-        if repo.head()? == Head::Branch(name.to_owned()) {
-            bail!("cannot delete {name}: it is checked out; switch to another branch first");
+        if let Some(holder) = repo.holder(name)? {
+            if holder.dir == repo.dir {
+                bail!("cannot delete {name}: it is checked out; switch to another branch first");
+            }
+            bail!("cannot delete {}", holder.refusal(name));
         }
         let was = repo
             .read_ref(&full)?
@@ -75,8 +78,16 @@ pub fn switch(repo: &Repo, name: &str, create: bool, local: Local) -> Result<()>
             None => bail!("no branch named {name} (create it with -c)"),
         }
     };
+    let head = Head::Branch(name.to_owned());
+    let again = repo.head()? == head;
+    let free = || match repo.holder(name)? {
+        Some(holder) if holder.dir != repo.dir => bail!(holder.refusal(name)),
+        _ => Ok(()),
+    };
+    free()?;
     let files = flatten(repo, &repo.commit(&target)?.tree)?;
-    place(repo, &files, &Head::Branch(name.to_owned()), local, || {
+    place(repo, &files, &head, local, || {
+        free()?;
         if repo.read_ref(&full)? != Some(target) {
             bail!(
                 "{name} moved while switching; `baros switch --force {name}` checks out where it is now"
@@ -84,13 +95,25 @@ pub fn switch(repo: &Repo, name: &str, create: bool, local: Local) -> Result<()>
         }
         Ok(())
     })?;
-    eprintln!("switched to branch {name}");
+    if again {
+        eprintln!("{name} checked out again");
+    } else {
+        eprintln!("switched to branch {name}");
+    }
     Ok(())
 }
 
+/// Checks out a branch, run or commit. `HEAD` on a branch checks that branch out again rather
+/// than the commit it points at, so `checkout --force HEAD` discards changes and the next
+/// commit still lands on the branch.
 pub fn checkout(repo: &Repo, rev: &str, local: Local) -> Result<()> {
-    if check_ref_name(rev).is_ok() && repo.read_ref(&format!("refs/heads/{rev}"))?.is_some() {
-        return switch(repo, rev, false, local);
+    let branch = match repo.head()? {
+        Head::Branch(current) if rev == "HEAD" => current,
+        _ => rev.to_owned(),
+    };
+    if check_ref_name(&branch).is_ok() && repo.read_ref(&format!("refs/heads/{branch}"))?.is_some()
+    {
+        return switch(repo, &branch, false, local);
     }
     if let Some(run) = named_run(repo, rev)? {
         return checkout_run(repo, &run, local);
@@ -176,6 +199,13 @@ fn abandoned(repo: &Repo) -> Result<Option<Id>> {
     }
     for run in all_runs(repo)? {
         tips.extend(run.version.into_iter().chain(run.output));
+    }
+    for tree in repo.worktrees()? {
+        if let Head::Detached(other) = tree.head
+            && tree.dir != repo.dir
+        {
+            tips.push(other);
+        }
     }
     Ok((!reachable(repo, tips)?.contains(&id)).then_some(id))
 }

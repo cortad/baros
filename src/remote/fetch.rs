@@ -7,14 +7,18 @@ use super::graph::{Node, TRANSFERS, children, object_key, parse_ref};
 use super::{Remote, missing_hint, named, open, url};
 use crate::history::reachable;
 use crate::id::Id;
-use crate::merge::{Merged, Side, current_branch, fast_forward, merge_into_head};
+use crate::merge::{Merged, Side, fast_forward, merge_into_head};
 use crate::object::{Kind, List, check_run_id};
 use crate::pool;
-use crate::repo::{Head, Repo, check_ref_name};
+use crate::repo::{Head, Repo, check_ref_name, clashes};
 use crate::snapshot::Snapshot;
 
 pub struct Fetched {
+    pub remote: String,
     pub branches: Vec<(String, Option<Id>, Id)>,
+    /// Branches the remote no longer lists whose tracking refs were in the way of this fetch and
+    /// are gone, each with the commit it last named, which nothing here records any more.
+    pub dropped: Vec<(String, Id)>,
     pub runs: usize,
     pub tags: usize,
     pub objects: usize,
@@ -101,6 +105,7 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
 
     repo.store.persist()?;
     let _lock = repo.lock()?;
+    let dropped = drop_stale_tracking(repo, &name, &branches, &updates)?;
     let mut skipped: Vec<(String, String)> = Vec::new();
     let clashing = clashing(repo, &updates)?;
     for (key, id) in &updates {
@@ -119,12 +124,37 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
     let tracking = |branch: &str| format!("refs/remotes/{name}/{branch}");
     moved.retain(|(branch, _, _)| !skipped.iter().any(|(key, _)| *key == tracking(branch)));
     Ok(Fetched {
+        remote: name,
         branches: moved,
+        dropped,
         runs: runs.len(),
         tags: tags.len(),
         objects,
         skipped,
     })
+}
+
+/// Deletes each ref here that tracks a branch `remote` no longer lists and is in the way of a
+/// ref this fetch brings in, as `dev` is once the remote has only `dev/x`, returning each
+/// branch with the commit its ref named. Callers hold [`Repo::lock`].
+fn drop_stale_tracking(
+    repo: &Repo,
+    remote: &str,
+    listed: &[String],
+    updates: &[(String, Id)],
+) -> Result<Vec<(String, Id)>> {
+    let prefix = format!("refs/remotes/{remote}");
+    let listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
+    let mut dropped = Vec::new();
+    for (key, id) in repo.refs(&prefix)? {
+        let branch = &key[prefix.len() + 1..];
+        let in_the_way = updates.iter().any(|(incoming, _)| clashes(&key, incoming));
+        if in_the_way && !listed.contains(branch) {
+            repo.delete_ref(&key)?;
+            dropped.push((branch.to_owned(), id));
+        }
+    }
+    Ok(dropped)
 }
 
 /// The refs of a fetch that cannot be written beside the refs here, or beside each other, with
@@ -162,18 +192,39 @@ fn clashing(repo: &Repo, updates: &[(String, Id)]) -> Result<HashMap<String, Str
             .filter(|(name, _)| name.starts_with(&inside))
             .map(|(_, names)| ("nests with", names[0]));
         if let Some((how, other)) = case.or(above).or(below) {
-            let place = if here.contains(other) {
-                "here"
-            } else {
-                "on the remote"
-            };
-            clashes.insert(
-                key.clone(),
-                format!("{how} {other} {place}; rename or delete one of them to bring it in"),
-            );
+            clashes.insert(key.clone(), clash(key, how, other, here.contains(other)));
         }
     }
     Ok(clashes)
+}
+
+/// Why `key` is left out for `other`. Two branches of one remote can only be sorted out on the
+/// remote, since no command here deletes a remote branch, and the next fetch drops the ref that
+/// tracked the one removed.
+fn clash(key: &str, how: &str, other: &str, other_here: bool) -> String {
+    let Some((remote, branch, theirs)) = branches_of_one_remote(key, other) else {
+        let place = if other_here { "here" } else { "on the remote" };
+        return format!("{how} {other} {place}; rename or delete one of them to bring it in");
+    };
+    if other_here {
+        format!(
+            "{remote} has both {branch} and {theirs}, and {theirs} is already tracked here; remove {branch} from the remote to stop skipping it"
+        )
+    } else {
+        format!(
+            "{remote} has both {branch} and {theirs}; remove one of them from the remote to bring the other in"
+        )
+    }
+}
+
+/// The remote and the two branch names, when `key` and `other` track branches of one remote.
+fn branches_of_one_remote<'a>(key: &'a str, other: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
+    let (remote, branch) = key.strip_prefix("refs/remotes/")?.split_once('/')?;
+    let theirs = other
+        .strip_prefix("refs/remotes/")?
+        .strip_prefix(remote)?
+        .strip_prefix('/')?;
+    Some((remote, branch, theirs))
 }
 
 /// Downloads the structure below `roots`, level by level, in parallel: every commit, tree, list
@@ -286,16 +337,17 @@ pub(super) fn download_chunks(repo: &Repo, mut missing: Vec<Id>) -> Result<()> {
     )
 }
 
-/// Fetches, then merges the remote's version of the current branch into it.
-pub fn pull(repo: &Repo, remote_name: Option<&str>, prefer: Option<Side>) -> Result<Merged> {
-    let name = named(repo, remote_name)?;
-    let branch = current_branch(repo)?;
+/// The second half of a pull: merges the remote's version of `branch`, which HEAD names, into
+/// it, as `fetched` left that version here.
+pub fn merge_fetched(
+    repo: &Repo,
+    fetched: &Fetched,
+    branch: &str,
+    prefer: Option<Side>,
+) -> Result<Merged> {
+    let name = &fetched.remote;
     let tracking = format!("refs/remotes/{name}/{branch}");
-    if let Some((_, why)) = fetch(repo, Some(&name))?
-        .skipped
-        .into_iter()
-        .find(|(key, _)| *key == tracking)
-    {
+    if let Some((_, why)) = fetched.skipped.iter().find(|(key, _)| *key == tracking) {
         bail!("cannot bring in {name}'s {branch}: {why}");
     }
     let theirs = repo.read_ref(&tracking)?.with_context(|| {
@@ -303,7 +355,7 @@ pub fn pull(repo: &Repo, remote_name: Option<&str>, prefer: Option<Side>) -> Res
     })?;
     merge_into_head(
         repo,
-        &branch,
+        branch,
         &theirs,
         &format!("Merge {name}/{branch} into {branch}"),
         prefer,
@@ -407,7 +459,11 @@ mod tests {
         let clashes = clashing(&repo, &updates).unwrap();
         assert!(clashes["refs/tags/V1"].starts_with("differs only in case from refs/tags/v1 here"));
         assert!(clashes["refs/tags/NEW"].contains("refs/tags/new on the remote"));
-        assert!(clashes["refs/remotes/o/dev/x"].starts_with("nests with refs/remotes/o/dev here"));
+        assert_eq!(
+            clashes["refs/remotes/o/dev/x"],
+            "o has both dev/x and dev, and dev is already tracked here; remove dev/x from the remote to stop skipping it"
+        );
+        assert!(clashes["refs/remotes/o/Main"].starts_with("o has both Main and main, and main"));
         let mut skipped: Vec<String> = clashes.into_keys().collect();
         skipped.sort();
         assert_eq!(
@@ -421,5 +477,27 @@ mod tests {
                 "refs/tags/v1/x"
             ]
         );
+    }
+
+    #[test]
+    fn a_branch_gone_from_the_remote_makes_way_for_the_one_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::init(dir.path()).unwrap();
+        let id = repo.store.write(b"x").unwrap();
+        repo.write_ref("refs/remotes/o/dev", &id).unwrap();
+        repo.write_ref("refs/remotes/o/old", &id).unwrap();
+        repo.write_ref("refs/remotes/o/main", &id).unwrap();
+        let updates: Vec<(String, Id)> = ["refs/remotes/o/dev/x", "refs/remotes/o/Main"]
+            .map(|key| (key.to_owned(), id))
+            .to_vec();
+        let listed = ["dev/x", "main", "Main"].map(str::to_owned);
+        let dropped = drop_stale_tracking(&repo, "o", &listed, &updates).unwrap();
+        assert_eq!(dropped, [("dev".to_owned(), id)]);
+        assert_eq!(repo.read_ref("refs/remotes/o/dev").unwrap(), None);
+        assert_eq!(repo.read_ref("refs/remotes/o/old").unwrap(), Some(id));
+        assert_eq!(repo.read_ref("refs/remotes/o/main").unwrap(), Some(id));
+        let skipped: Vec<String> = clashing(&repo, &updates).unwrap().into_keys().collect();
+        assert_eq!(skipped, ["refs/remotes/o/Main"]);
+        assert!(repo.write_ref("refs/remotes/o/dev/x", &id).is_ok());
     }
 }

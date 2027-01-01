@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 
 mod refs;
 mod resolve;
+mod worktrees;
 
 pub use refs::{check_ref_name, clashes};
 
@@ -23,8 +24,12 @@ pub const DIR: &str = ".baros";
 pub struct Repo {
     /// The working tree.
     pub root: PathBuf,
-    /// The repository itself, `.baros` inside the working tree.
+    /// What belongs to this working tree alone: its HEAD, its index and the lock on its files.
+    /// This is `.baros` in the main working tree, and `.baros/worktrees/<name>` for one made
+    /// with `baros worktree add`.
     pub dir: PathBuf,
+    /// What all working trees share: objects, refs, runs and the configuration.
+    pub common: PathBuf,
     pub store: Store,
 }
 
@@ -42,6 +47,12 @@ impl Repo {
         let dir = root.join(DIR);
         if dir.join("HEAD").is_file() {
             bail!("{} already holds a baros repository", root.display());
+        }
+        if dir.is_file() {
+            bail!(
+                "{} is a working tree of another repository (see `baros worktree list`)",
+                root.display()
+            );
         }
         if let Ok(entries) = fs::read_dir(&dir) {
             for entry in entries {
@@ -70,8 +81,12 @@ impl Repo {
             fs::canonicalize(start).with_context(|| format!("cannot open {}", start.display()))?;
         let mut root = start.as_path();
         loop {
-            if root.join(DIR).join("HEAD").is_file() {
+            let marker = root.join(DIR);
+            if marker.join("HEAD").is_file() {
                 return Ok(Repo::at(root.to_owned()));
+            }
+            if marker.is_file() {
+                return worktrees::open(root, &marker);
             }
             root = match root.parent() {
                 Some(parent) => parent,
@@ -82,14 +97,18 @@ impl Repo {
 
     fn at(root: PathBuf) -> Repo {
         let dir = root.join(DIR);
-        let store = Store::new(dir.join("objects"));
-        Repo { root, dir, store }
+        Repo {
+            store: Store::new(dir.join("objects")),
+            common: dir.clone(),
+            dir,
+            root,
+        }
     }
 
     /// Serializes every change to refs, HEAD and the index. Writers hold it for milliseconds:
     /// hashing and storing objects happens before it is taken.
     pub fn lock(&self) -> Result<Lock> {
-        Lock::acquire(&self.dir.join("lock"))
+        Lock::acquire(&self.common.join("lock"))
     }
 
     /// Serializes the commands that read or write the files of the working tree as a whole, so
@@ -106,14 +125,7 @@ impl Repo {
     }
 
     pub fn head(&self) -> Result<Head> {
-        let text = fs::read_to_string(self.dir.join("HEAD")).context("cannot read HEAD")?;
-        let text = text.trim_end();
-        if let Some(branch) = text.strip_prefix("ref: refs/heads/") {
-            return Ok(Head::Branch(branch.to_owned()));
-        }
-        Id::parse(text)
-            .map(Head::Detached)
-            .context("HEAD is corrupt")
+        read_head(&self.dir)
     }
 
     pub fn set_head(&self, head: &Head) -> Result<()> {
@@ -150,7 +162,7 @@ impl Repo {
     }
 
     pub fn config(&self) -> Result<Config> {
-        Config::load(&self.dir.join("config"))
+        Config::load(&self.common.join("config"))
     }
 
     /// Who is writing: `BAROS_AUTHOR_NAME` and `BAROS_AUTHOR_EMAIL`, then this repository's
@@ -190,6 +202,17 @@ impl Repo {
             time: now_ms() / 1000,
         })
     }
+}
+
+fn read_head(dir: &Path) -> Result<Head> {
+    let text = fs::read_to_string(dir.join("HEAD")).context("cannot read HEAD")?;
+    let text = text.trim_end();
+    if let Some(branch) = text.strip_prefix("ref: refs/heads/") {
+        return Ok(Head::Branch(branch.to_owned()));
+    }
+    Id::parse(text)
+        .map(Head::Detached)
+        .context("HEAD is corrupt")
 }
 
 fn git_config(key: &str) -> Option<String> {

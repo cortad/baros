@@ -55,7 +55,7 @@ impl Repo {
                 }
             }
         }
-        if check_run_id(base).is_ok() && self.dir.join("refs/runs").join(base).is_file() {
+        if check_run_id(base).is_ok() && self.common.join("refs/runs").join(base).is_file() {
             let run = self.run(base)?;
             return run
                 .output

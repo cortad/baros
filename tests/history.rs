@@ -145,7 +145,7 @@ fn leaving_a_detached_commit_says_how_to_keep_it() {
     fs::write(r.root.join("a"), "1").unwrap();
     ok(&r.root, &["add", "."]);
     ok(&r.root, &["commit", "-m", "One"]);
-    ok(&r.root, &["checkout", "HEAD"]);
+    ok(&r.root, &["checkout", "HEAD~0"]);
     fs::write(r.root.join("a"), "2").unwrap();
     ok(&r.root, &["add", "."]);
     ok(&r.root, &["commit", "-m", "Two"]);

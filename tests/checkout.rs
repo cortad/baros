@@ -131,6 +131,32 @@ fn force_discards_changes() {
 }
 
 #[test]
+fn checkout_head_stays_on_the_branch() {
+    let r = repo();
+    fs::write(r.root.join("config.yaml"), "lr: 1\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    fs::write(r.root.join("config.yaml"), "lr: 2\n").unwrap();
+    let err = said(&r.root, &["checkout", "--force", "HEAD"]);
+    assert!(err.contains("main checked out again"), "{err}");
+    assert_eq!(
+        fs::read_to_string(r.root.join("config.yaml")).unwrap(),
+        "lr: 1\n"
+    );
+    ok(&r.root, &["checkout", "HEAD"]);
+    assert!(ok(&r.root, &["status"]).contains("On branch main"));
+
+    fs::write(r.root.join("config.yaml"), "lr: 3\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Two"]);
+    assert!(ok(&r.root, &["log", "-n", "1", "--oneline", "main"]).contains("Two"));
+
+    ok(&r.root, &["checkout", "HEAD~1"]);
+    ok(&r.root, &["checkout", "--force", "HEAD"]);
+    assert!(ok(&r.root, &["status"]).contains("HEAD detached at"));
+}
+
+#[test]
 fn a_path_can_turn_from_a_directory_into_a_file_and_back() {
     let r = repo();
     fs::create_dir(r.root.join("d")).unwrap();

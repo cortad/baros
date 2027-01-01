@@ -12,9 +12,11 @@ use crate::output::clean;
 use crate::repo::{DIR, Repo};
 
 /// The files on disk under `specs`: everything the walk finds outside `.baros`, `.git` and what
-/// `.barosignore` excludes, plus tracked files the ignore rules hide, which stay tracked. `.git`
-/// is left out as a file too, the pointer git leaves in a worktree or a submodule. Files a
-/// killed baros left half written, which carry its temporary prefix, are never listed.
+/// `.barosignore` excludes, plus tracked files the ignore rules hide, which stay tracked. Both
+/// are left out as files too, the pointers that git and `baros worktree add` leave in a working
+/// tree, and so is any directory holding a `.baros` of its own: another repository, or another
+/// working tree of this one. Files a killed baros left half written, which carry its temporary
+/// prefix, are never listed.
 pub(super) fn scan(
     repo: &Repo,
     index: &Index,
@@ -37,15 +39,20 @@ pub(super) fn scan(
                 return false;
             };
             let Some(rel) = rel.to_str() else { return true };
-            match entry.file_name().to_str() {
-                Some(".git") => return false,
-                Some(DIR) if entry.file_type().is_some_and(|t| t.is_dir()) => return false,
-                _ => {}
+            if matches!(entry.file_name().to_str(), Some(".git" | DIR)) {
+                return false;
             }
-            rel.is_empty()
-                || filter_specs
-                    .iter()
-                    .any(|s| covers(s, rel) || covers(rel, s))
+            if rel.is_empty() {
+                return true;
+            }
+            if entry.file_type().is_some_and(|t| t.is_dir())
+                && fs::symlink_metadata(entry.path().join(DIR)).is_ok()
+            {
+                return false;
+            }
+            filter_specs
+                .iter()
+                .any(|s| covers(s, rel) || covers(rel, s))
         })
         .build();
     let mut found = BTreeMap::new();

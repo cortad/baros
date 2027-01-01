@@ -22,7 +22,7 @@ impl Repo {
     /// Like [`Repo::read_ref`], for a name that came from a directory listing and so is spelled
     /// as on disk already.
     fn read_listed_ref(&self, name: &str) -> Result<Option<Id>> {
-        let text = match fs::read_to_string(self.dir.join(name)) {
+        let text = match fs::read_to_string(self.common.join(name)) {
             Ok(text) => text,
             Err(e)
                 if matches!(
@@ -42,7 +42,7 @@ impl Repo {
     }
 
     fn spelled_as_on_disk(&self, name: &str) -> Result<bool> {
-        let mut dir = self.dir.clone();
+        let mut dir = self.common.clone();
         for (depth, part) in name.split('/').enumerate() {
             if depth >= 2 {
                 let entries = match fs::read_dir(&dir) {
@@ -93,17 +93,19 @@ impl Repo {
     /// Points `name` at `id`. Callers hold [`Repo::lock`] across the read that decided the update.
     pub fn write_ref(&self, name: &str, id: &Id) -> Result<()> {
         self.store.persist()?;
-        write_atomic_in(&self.dir.join(name), format!("{id}\n").as_bytes(), true)
+        write_atomic_in(&self.common.join(name), format!("{id}\n").as_bytes(), true)
             .with_context(|| format!("cannot update {name}"))
     }
 
     /// Deletes a ref and the directories it leaves empty, so that `a/b` going away lets a
     /// branch named `a` exist again.
     pub fn delete_ref(&self, name: &str) -> Result<()> {
-        let path = self.dir.join(name);
+        let path = self.common.join(name);
         fs::remove_file(&path).with_context(|| format!("cannot delete {name}"))?;
         let mut dir = path.parent();
-        while let Some(d) = dir.filter(|d| d.parent().is_some_and(|p| p != self.dir.join("refs"))) {
+        while let Some(d) =
+            dir.filter(|d| d.parent().is_some_and(|p| p != self.common.join("refs")))
+        {
             if fs::remove_dir(d).is_err() {
                 break;
             }
@@ -115,7 +117,7 @@ impl Repo {
     /// Every ref under `prefix` (such as `refs/heads`), sorted by name.
     pub fn refs(&self, prefix: &str) -> Result<Vec<(String, Id)>> {
         let mut out = Vec::new();
-        for name in files_below(&self.dir, prefix)? {
+        for name in files_below(&self.common, prefix)? {
             if let Some(id) = self.read_listed_ref(&name)? {
                 out.push((name, id));
             }

@@ -44,6 +44,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo clippy --locked --manifest-path fuzz/Cargo.toml -- -D warnings
 
   test:
     strategy:

@@ -4,7 +4,7 @@ mod graph;
 mod push;
 mod s3;
 
-pub use fetch::{clone, fetch, fill, pull};
+pub use fetch::{Fetched, clone, fetch, fill, merge_fetched};
 pub use push::push;
 
 use std::path::Path;

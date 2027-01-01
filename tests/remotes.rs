@@ -346,3 +346,73 @@ fn a_fetched_tag_never_lands_on_a_local_one_of_another_case() {
     assert!(err.contains("skipped refs/tags/V1"), "{err}");
     assert_eq!(ok(&bo, &["log", "-n", "1", "--oneline", "v1"]), before);
 }
+
+#[test]
+fn a_branch_removed_from_the_remote_gives_way_to_one_inside_its_name() {
+    let (dir, ana, bo, shared) = remote_pair();
+    ok(&ana, &["switch", "-c", "dev"]);
+    ok(&ana, &["push"]);
+    ok(&bo, &["fetch"]);
+    let dev = fs::read_to_string(bo.join(".baros/refs/remotes/origin/dev")).unwrap();
+    let gone = format!(
+        "dev: gone from origin, no longer tracked here (was at {})\n",
+        &dev[..10]
+    );
+    fs::remove_file(std::path::Path::new(&shared).join("refs/heads/dev")).unwrap();
+    ok(dir.path(), &["clone", &shared, "cara"]);
+    let cara = dir.path().join("cara");
+    ok(&cara, &["switch", "-c", "dev/x"]);
+    ok(&cara, &["push"]);
+    let err = said(&bo, &["fetch"]);
+    assert!(!err.contains("skipped"), "{err}");
+    assert!(err.contains(&gone), "{err}");
+    assert!(bo.join(".baros/refs/remotes/origin/dev/x").is_file());
+    ok(&ana, &["switch", "main"]);
+    assert!(said(&ana, &["pull"]).contains(&gone));
+}
+
+/// Writes branch `to` straight into a directory remote, at the commit `from` points to.
+#[cfg(target_os = "linux")]
+fn copy_branch(shared: &str, from: &str, to: &str) {
+    let heads = std::path::Path::new(shared).join("refs/heads");
+    let to = heads.join(to);
+    fs::create_dir_all(to.parent().unwrap()).unwrap();
+    fs::copy(heads.join(from), to).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_main_in_two_cases_stops_a_clone() {
+    let (dir, _, _, shared) = remote_pair();
+    copy_branch(&shared, "main", "Main");
+    let err = fails(dir.path(), &["clone", &shared, "cara"]);
+    assert!(
+        err.contains("origin has both main and Main; remove one of them from the remote"),
+        "{err}"
+    );
+    assert!(!dir.path().join("cara").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_clone_skips_branches_that_nest_in_another_case() {
+    let (dir, _, _, shared) = remote_pair();
+    copy_branch(&shared, "main", "dev");
+    copy_branch(&shared, "main", "Dev/x");
+    let err = said(dir.path(), &["clone", &shared, "cara"]);
+    assert!(
+        err.contains("skipped refs/remotes/origin/dev: origin has both dev and Dev/x;"),
+        "{err}"
+    );
+    assert!(
+        err.contains("skipped refs/remotes/origin/Dev/x: origin has both Dev/x and dev;"),
+        "{err}"
+    );
+    let cara = dir.path().join("cara");
+    assert!(ok(&cara, &["status"]).contains("On branch main"));
+    assert!(cara.join("weights.bin").exists());
+    let tracked = fs::read_dir(cara.join(".baros/refs/remotes/origin"))
+        .unwrap()
+        .count();
+    assert_eq!(tracked, 1);
+}
