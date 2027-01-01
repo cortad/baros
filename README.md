@@ -50,6 +50,14 @@ On macOS, use `shasum -a 256 -c` instead.
 
 If you're familiar with `git`, you already know most of the commands.
 
+baros signs commits with the name and email from git's configuration. On a
+machine without them, set them once in each repository after `baros init`.
+
+```sh
+baros config user.name "Your Name"
+baros config user.email you@example.com
+```
+
 To start tracking an existing project, run the following in its root
 directory.
 
@@ -567,6 +575,9 @@ branch in the meantime, baros asks you to pull.
 baros pull
 baros push
 ```
+
+`pull` takes the name of a remote, not a branch: `baros pull origin`
+updates the current branch from the same branch on `origin`.
 
 Both `pull` and `merge` fast-forward when possible. Otherwise, baros
 merges the two histories file by file and creates a merge commit. A file
