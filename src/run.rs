@@ -73,7 +73,8 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     };
 
     let (metrics, series) = read_metrics(repo, &metrics)?;
-    let redacted = redact::redact(&plan.command, plan.params);
+    let mut redacted = redact::redact(&plan.command, plan.params);
+    let message = redacted.message(&message);
     if !redacted.masked.is_empty() {
         note(format_args!(
             "masked in the record: {}",

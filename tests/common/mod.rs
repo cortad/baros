@@ -13,7 +13,12 @@ pub struct Repo {
 }
 
 pub fn baros(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_baros"))
+    command(dir, args).output().unwrap()
+}
+
+pub fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_baros"));
+    command
         .args(args)
         .current_dir(dir)
         .env("BAROS_AUTHOR_NAME", "Ana Diaz")
@@ -29,9 +34,8 @@ pub fn baros(dir: &Path, args: &[&str]) -> Output {
                     .display(),
                 std::env::var("PATH").unwrap()
             ),
-        )
-        .output()
-        .unwrap()
+        );
+    command
 }
 
 pub fn ok(dir: &Path, args: &[&str]) -> String {

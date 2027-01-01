@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Version control for models, experiments and data"
+readme = "README.md"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/cortad/baros"
 keywords = ["machine-learning", "version-control", "experiments", "datasets", "git"]

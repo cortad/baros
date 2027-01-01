@@ -37,4 +37,5 @@ jobs:
       - name: Run
         env:
           BAROS_BENCH_MB: ${{ inputs.megabytes }}
+        shell: bash
         run: cargo bench --locked --bench commands | tee -a "$GITHUB_STEP_SUMMARY"

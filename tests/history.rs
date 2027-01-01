@@ -1,9 +1,17 @@
 mod common;
 
-use std::fs;
-use std::process::Command;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
+use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use common::*;
+
+/// Longer than the thirty seconds the lock on refs and the index waits before it gives up.
+const PAST_THE_INDEX_LOCK_PATIENCE: Duration = Duration::from_secs(31);
 
 #[test]
 fn commits_and_history() {
@@ -167,6 +175,29 @@ fn staging_nothing_and_ignored_files() {
 }
 
 #[test]
+fn a_git_file_is_left_out_like_a_git_directory() {
+    let r = repo();
+    fs::create_dir_all(r.root.join("vendor/lib")).unwrap();
+    fs::write(
+        r.root.join(".git"),
+        "gitdir: ../main/.git/worktrees/project\n",
+    )
+    .unwrap();
+    fs::write(
+        r.root.join("vendor/lib/.git"),
+        "gitdir: ../../.git/modules/lib\n",
+    )
+    .unwrap();
+    fs::write(r.root.join("vendor/lib/train.py"), "lr = 1\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    let status = ok(&r.root, &["status", "-s"]);
+    assert!(
+        status.contains("vendor/lib/train.py") && !status.contains(".git"),
+        "{status}"
+    );
+}
+
+#[test]
 fn diff_stores_nothing() {
     let r = repo();
     let mut weights = noise(6 << 20, 3);
@@ -205,6 +236,60 @@ fn output_piped_to_a_reader_that_stops_early_ends_quietly() {
         .unwrap();
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(!err.contains("panicked"), "{err}");
+}
+
+#[test]
+fn an_add_waits_for_as_long_as_another_command_holds_the_working_tree() {
+    let r = repo();
+    fs::write(r.root.join("model.bin"), noise(1 << 20, 3)).unwrap();
+    let held = hold_worktree(&r.root);
+    let (mut add, mut stderr) = start_waiting(&r.root, &["add", "model.bin"]);
+    thread::sleep(PAST_THE_INDEX_LOCK_PATIENCE);
+    assert!(add.try_wait().unwrap().is_none());
+    drop(held);
+    let mut rest = String::new();
+    stderr.read_to_string(&mut rest).unwrap();
+    assert!(add.wait().unwrap().success(), "{rest}");
+    assert_eq!(ok(&r.root, &["status", "-s"]), "A  model.bin\n");
+}
+
+#[test]
+fn ctrl_c_stops_a_command_waiting_for_the_working_tree() {
+    let r = repo();
+    fs::write(r.root.join("a"), "1").unwrap();
+    let _held = hold_worktree(&r.root);
+    let (mut add, _stderr) = start_waiting(&r.root, &["add", "a"]);
+    let sent = Command::new("kill")
+        .args(["-INT", &add.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    assert_eq!(add.wait().unwrap().signal(), Some(libc::SIGINT));
+}
+
+/// Holds the working-tree lock from this process, as another baros command would.
+fn hold_worktree(root: &Path) -> File {
+    let file = File::create(root.join(".baros/worktree.lock")).unwrap();
+    file.lock().unwrap();
+    file
+}
+
+/// Starts `baros args` and returns once it says it is waiting for the working tree, with the
+/// rest of what it says still to be read.
+fn start_waiting(root: &Path, args: &[&str]) -> (Child, BufReader<ChildStderr>) {
+    let mut child = command(root, args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    stderr.read_line(&mut line).unwrap();
+    assert_eq!(
+        line,
+        "waiting for another baros command to finish with the working tree\n"
+    );
+    (child, stderr)
 }
 
 #[test]
