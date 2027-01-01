@@ -347,6 +347,22 @@ fn a_fetched_tag_never_lands_on_a_local_one_of_another_case() {
     assert_eq!(ok(&bo, &["log", "-n", "1", "--oneline", "v1"]), before);
 }
 
+#[test]
+fn a_branch_removed_from_the_remote_gives_way_to_one_inside_its_name() {
+    let (dir, ana, bo, shared) = remote_pair();
+    ok(&ana, &["switch", "-c", "dev"]);
+    ok(&ana, &["push"]);
+    ok(&bo, &["fetch"]);
+    fs::remove_file(std::path::Path::new(&shared).join("refs/heads/dev")).unwrap();
+    ok(dir.path(), &["clone", &shared, "cara"]);
+    let cara = dir.path().join("cara");
+    ok(&cara, &["switch", "-c", "dev/x"]);
+    ok(&cara, &["push"]);
+    let err = said(&bo, &["fetch"]);
+    assert!(!err.contains("skipped"), "{err}");
+    assert!(bo.join(".baros/refs/remotes/origin/dev/x").is_file());
+}
+
 /// Writes branch `to` straight into a directory remote, at the commit `from` points to.
 #[cfg(target_os = "linux")]
 fn copy_branch(shared: &str, from: &str, to: &str) {

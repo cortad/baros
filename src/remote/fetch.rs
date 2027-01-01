@@ -10,7 +10,7 @@ use crate::id::Id;
 use crate::merge::{Merged, Side, current_branch, fast_forward, merge_into_head};
 use crate::object::{Kind, List, check_run_id};
 use crate::pool;
-use crate::repo::{Head, Repo, check_ref_name};
+use crate::repo::{Head, Repo, check_ref_name, clashes};
 use crate::snapshot::Snapshot;
 
 pub struct Fetched {
@@ -101,6 +101,7 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
 
     repo.store.persist()?;
     let _lock = repo.lock()?;
+    drop_stale_tracking(repo, &name, &branches, &updates)?;
     let mut skipped: Vec<(String, String)> = Vec::new();
     let clashing = clashing(repo, &updates)?;
     for (key, id) in &updates {
@@ -125,6 +126,26 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
         objects,
         skipped,
     })
+}
+
+/// Deletes each ref here that tracks a branch `remote` no longer lists and is in the way of a
+/// ref this fetch brings in, as `dev` is once the remote has only `dev/x`. Callers hold
+/// [`Repo::lock`].
+fn drop_stale_tracking(
+    repo: &Repo,
+    remote: &str,
+    listed: &[String],
+    updates: &[(String, Id)],
+) -> Result<()> {
+    let prefix = format!("refs/remotes/{remote}");
+    let listed: HashSet<String> = listed.iter().map(|b| format!("{prefix}/{b}")).collect();
+    for (key, _) in repo.refs(&prefix)? {
+        let in_the_way = updates.iter().any(|(incoming, _)| clashes(&key, incoming));
+        if in_the_way && !listed.contains(&key) {
+            repo.delete_ref(&key)?;
+        }
+    }
+    Ok(())
 }
 
 /// The refs of a fetch that cannot be written beside the refs here, or beside each other, with
@@ -169,7 +190,8 @@ fn clashing(repo: &Repo, updates: &[(String, Id)]) -> Result<HashMap<String, Str
 }
 
 /// Why `key` is left out for `other`. Two branches of one remote can only be sorted out on the
-/// remote, since no command here deletes a remote branch or the ref that tracks it.
+/// remote, since no command here deletes a remote branch, and the next fetch drops the ref that
+/// tracked the one removed.
 fn clash(key: &str, how: &str, other: &str, other_here: bool) -> String {
     let Some((remote, branch, theirs)) = branches_of_one_remote(key, other) else {
         let place = if other_here { "here" } else { "on the remote" };
@@ -181,7 +203,7 @@ fn clash(key: &str, how: &str, other: &str, other_here: bool) -> String {
         )
     } else {
         format!(
-            "{remote} has both {branch} and {theirs}; remove one of them from the remote to bring it in"
+            "{remote} has both {branch} and {theirs}; remove one of them from the remote to bring the other in"
         )
     }
 }
@@ -445,5 +467,26 @@ mod tests {
                 "refs/tags/v1/x"
             ]
         );
+    }
+
+    #[test]
+    fn a_branch_gone_from_the_remote_makes_way_for_the_one_in_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::init(dir.path()).unwrap();
+        let id = repo.store.write(b"x").unwrap();
+        repo.write_ref("refs/remotes/o/dev", &id).unwrap();
+        repo.write_ref("refs/remotes/o/old", &id).unwrap();
+        repo.write_ref("refs/remotes/o/main", &id).unwrap();
+        let updates: Vec<(String, Id)> = ["refs/remotes/o/dev/x", "refs/remotes/o/Main"]
+            .map(|key| (key.to_owned(), id))
+            .to_vec();
+        let listed = ["dev/x", "main", "Main"].map(str::to_owned);
+        drop_stale_tracking(&repo, "o", &listed, &updates).unwrap();
+        assert_eq!(repo.read_ref("refs/remotes/o/dev").unwrap(), None);
+        assert_eq!(repo.read_ref("refs/remotes/o/old").unwrap(), Some(id));
+        assert_eq!(repo.read_ref("refs/remotes/o/main").unwrap(), Some(id));
+        let skipped: Vec<String> = clashing(&repo, &updates).unwrap().into_keys().collect();
+        assert_eq!(skipped, ["refs/remotes/o/Main"]);
+        repo.write_ref("refs/remotes/o/dev/x", &id).unwrap();
     }
 }
