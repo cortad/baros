@@ -11,7 +11,7 @@ use ureq::Agent;
 use super::Remote;
 use crate::repo::now_ms;
 use config::{Aws, Credentials, credentials, endpoint_host, env, profile_value};
-use request::{Method, Reply};
+use request::{Method, Reply, after};
 use sign::encode;
 
 /// Objects at least this large are looked up before they are sent. A lookup costs one round
@@ -82,7 +82,6 @@ impl Bucket {
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_global(Some(Duration::from_secs(600)))
             .max_redirects(0)
             .build()
             .new_agent();
@@ -163,7 +162,7 @@ impl Bucket {
             check(&reply, &format!("write {key}"))?;
             return Ok(true);
         }
-        Ok(reply.retried && self.get(key)?.as_deref() == Some(bytes))
+        Ok(reply.attempts > 1 && self.get(key)?.as_deref() == Some(bytes))
     }
 }
 
@@ -253,7 +252,8 @@ fn check(reply: &Reply, doing: &str) -> Result<()> {
     }
     let code = tags(&body, "Code").next().unwrap_or_default();
     let message = tags(&body, "Message").next().unwrap_or_default();
-    bail!("cannot {doing}: {status} {code} {message}")
+    let tries = after(reply.attempts);
+    bail!("cannot {doing}{tries}: {status} {code} {message}")
 }
 
 fn is_region(name: &str) -> bool {
