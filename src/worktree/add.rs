@@ -18,9 +18,10 @@ pub struct Added {
     pub restaged: Vec<String>,
 }
 
-/// Stages the files under `specs`: changed files are chunked and stored, files that are gone
-/// leave the index. Hashing runs on every core before the lock is taken, so several agents can
-/// add at once; each merges its result into the index it finds under the lock.
+/// Stages the files under `specs`: changed files are chunked and stored on every core, files
+/// that are gone leave the index. The working-tree lock is held from start to end, so another
+/// `add`, a checkout or the snapshot a run takes in the same tree waits until this one is done.
+/// The lock on the index is taken only to merge the result.
 pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
     let _tree = repo.lock_worktree()?;
     let before = Index::load(repo)?;
