@@ -1,10 +1,11 @@
 //! What both benchmarks share: the tools they compare, how each one saves and checks out, and
-//! the helpers that run them and measure what they store.
+//! the helpers that run them and measure what they store. `BAROS_BASELINE` names another baros
+//! binary, relative or absolute, measured as "baros (baseline)" beside the one being built.
 #![allow(dead_code)]
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
@@ -94,14 +95,20 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
+/// The other baros binary `BAROS_BASELINE` names, made absolute, since every tool runs with its
+/// own temporary repository as the working directory.
+fn baseline() -> Option<PathBuf> {
+    std::env::var_os("BAROS_BASELINE")
+        .and_then(|path| fs::canonicalize(path).ok())
+        .filter(|path| path.is_file())
+}
+
 /// Whether a tool can run here. `baros (baseline)` is another build of baros, measured beside this
 /// one on the same machine, and runs when `BAROS_BASELINE` names its binary.
 pub fn installed(tool: &Tool) -> bool {
     match tool.needs {
         "baros" => true,
-        "baros-baseline" => {
-            std::env::var_os("BAROS_BASELINE").is_some_and(|p| Path::new(&p).is_file())
-        }
+        "baros-baseline" => baseline().is_some(),
         "git-lfs" => Command::new("git")
             .args(["lfs", "version"])
             .output()
@@ -115,10 +122,10 @@ pub fn installed(tool: &Tool) -> bool {
 
 pub fn run_all(dir: &Path, steps: &Steps) {
     for argv in steps {
-        let program = match argv[0].as_str() {
-            "baros" => env!("CARGO_BIN_EXE_baros").to_owned(),
-            "baros-baseline" => std::env::var("BAROS_BASELINE").unwrap(),
-            other => other.to_owned(),
+        let program: PathBuf = match argv[0].as_str() {
+            "baros" => env!("CARGO_BIN_EXE_baros").into(),
+            "baros-baseline" => baseline().unwrap(),
+            other => other.into(),
         };
         let out = Command::new(program)
             .args(&argv[1..])

@@ -1,8 +1,11 @@
 //! Stores and times baros, git, git with LFS and DVC on the workloads baros is built for, and
 //! on the one it is not: many fine-tunes of one base model, a dataset that grows, and the
 //! checkpoints of a real training run, full and with most layers frozen. Prints a Markdown
-//! table. `BAROS_WORKLOAD_MB` sets the size of the base model and the dataset, 256 by default.
-//! Every row is one pass, since what it stores does not change between passes.
+//! table. `BAROS_WORKLOAD_MB` sets the size of the base model and the dataset, 256 by default,
+//! and `BAROS_BASELINE` adds a column for another baros binary (see `support`).
+//!
+//! Every row is one pass. What a tool stores is the same on every pass; the times vary from
+//! pass to pass and much more from runner to runner, so they compare only within one run.
 
 mod train;
 
@@ -20,6 +23,9 @@ const TRAINED_BLOCKS: usize = 4;
 const FINE_TUNES: usize = 20;
 const APPENDS: usize = 10;
 const CHECKPOINTS: usize = 10;
+/// Models trained from different seeds. A frozen fine-tune changes less than a chunk, so what it
+/// stores depends on where the nearest chunk boundary falls, which differs from model to model.
+const MODELS: u64 = 4;
 const STEPS_BETWEEN: usize = 20;
 const SIZES: [usize; 5] = [256, 1024, 1024, 1024, 64];
 const BATCH: usize = 32;
@@ -30,15 +36,15 @@ fn main() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(256);
-    let (full, frozen) = real_checkpoints();
+    let models: Vec<Trained> = (1..=MODELS).map(real_checkpoints).collect();
     let tools: Vec<Tool> = tools().into_iter().filter(installed).collect();
     let columns: Vec<Vec<String>> = tools
         .iter()
-        .map(|tool| measure(tool, mb, &full, &frozen))
+        .map(|tool| measure(tool, mb, &models))
         .collect();
     let labels = [
         format!(
-            "{FINE_TUNES} fine-tunes of a {} model, the last {TRAINED_BLOCKS} of {BLOCKS} blocks retrained: stored",
+            "a {} model and {FINE_TUNES} fine-tunes of it, the last {TRAINED_BLOCKS} of {BLOCKS} blocks retrained: stored",
             size(mb << 20)
         ),
         "time to commit the base and every fine-tune".to_owned(),
@@ -49,12 +55,12 @@ fn main() {
         ),
         "time to commit one append, median".to_owned(),
         format!(
-            "{CHECKPOINTS} checkpoints of a real training run, {} each: stored",
-            size(full[0].len())
+            "{CHECKPOINTS} checkpoints of a real training run, {} each: stored, average of {MODELS} runs",
+            size(models[0].full[0].len())
         ),
         "stored for each new checkpoint, average".to_owned(),
         format!(
-            "{CHECKPOINTS} fine-tunes of that model with all but its last layer frozen: stored"
+            "that model and {CHECKPOINTS} fine-tunes of it with all but its last layer frozen: stored, average of {MODELS} models"
         ),
         "stored for each new fine-tune, average".to_owned(),
     ];
@@ -67,11 +73,11 @@ fn main() {
     }
 }
 
-fn measure(tool: &Tool, mb: usize, full: &[Vec<u8>], frozen: &[Vec<u8>]) -> Vec<String> {
+fn measure(tool: &Tool, mb: usize, models: &[Trained]) -> Vec<String> {
     let (tunes_time, tunes_stored) = fine_tunes(tool, mb);
     let (append_time, grown_stored) = growing_dataset(tool, mb);
-    let (full_stored, full_each) = versions(tool, full);
-    let (frozen_stored, frozen_each) = versions(tool, frozen);
+    let (full_stored, full_each) = average(models.iter().map(|m| versions(tool, &m.full)));
+    let (frozen_stored, frozen_each) = average(models.iter().map(|m| versions(tool, &m.frozen)));
     vec![
         size(tunes_stored as usize),
         seconds(tunes_time),
@@ -147,11 +153,19 @@ fn versions(tool: &Tool, checkpoints: &[Vec<u8>]) -> (u64, u64) {
     (total, (total - first) / (checkpoints.len() as u64 - 1))
 }
 
-/// Trains the model from scratch and keeps a checkpoint every few steps, then fine-tunes the
+/// The checkpoints of one model, trained from scratch and then fine-tuned with its early layers
+/// frozen.
+struct Trained {
+    full: Vec<Vec<u8>>,
+    /// The trained model, followed by one checkpoint per fine-tune.
+    frozen: Vec<Vec<u8>>,
+}
+
+/// Trains the model from `seed` and keeps a checkpoint every few steps. Then fine-tunes the
 /// result on new tasks with every layer but the last frozen, keeping one checkpoint per task.
-fn real_checkpoints() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
-    let mut model = Model::new(&SIZES, 1);
-    let mut task = Task::new(SIZES[0], SIZES[SIZES.len() - 1], 2);
+fn real_checkpoints(seed: u64) -> Trained {
+    let mut model = Model::new(&SIZES, seed);
+    let mut task = Task::new(SIZES[0], SIZES[SIZES.len() - 1], seed << 32 | 1);
     let mut full = Vec::new();
     for _ in 0..CHECKPOINTS {
         for _ in 0..STEPS_BETWEEN {
@@ -162,9 +176,13 @@ fn real_checkpoints() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     }
     let last = model.layers() - 1;
     let frozen = std::iter::once(model.checkpoint())
-        .chain((0..CHECKPOINTS - 1).map(|n| {
+        .chain((0..CHECKPOINTS).map(|n| {
             let mut tuned = model.clone();
-            let mut new_task = Task::new(SIZES[0], SIZES[SIZES.len() - 1], 100 + n as u64);
+            let mut new_task = Task::new(
+                SIZES[0],
+                SIZES[SIZES.len() - 1],
+                seed << 32 | (2 + n as u64),
+            );
             for _ in 0..STEPS_BETWEEN {
                 let (x, y) = new_task.batch(BATCH);
                 tuned.step(&x, &y, BATCH, RATE, last);
@@ -172,5 +190,14 @@ fn real_checkpoints() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
             tuned.checkpoint()
         }))
         .collect();
-    (full, frozen)
+    Trained { full, frozen }
+}
+
+/// The mean of each half of `pairs`.
+fn average(pairs: impl Iterator<Item = (u64, u64)>) -> (u64, u64) {
+    let (mut n, mut a, mut b) = (0, 0, 0);
+    for (x, y) in pairs {
+        (n, a, b) = (n + 1, a + x, b + y);
+    }
+    (a / n, b / n)
 }

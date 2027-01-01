@@ -1,7 +1,8 @@
 //! Times baros, git, git with LFS and DVC on the same files, and prints a Markdown table.
 //!
-//! `cargo bench` uses a 1 GiB checkpoint; set `BAROS_BENCH_MB` for another size. Tools that
-//! are not installed are left out. Each tool works in its own temporary directory, deleted
+//! `cargo bench` uses a 1 GiB checkpoint; set `BAROS_BENCH_MB` for another size, and
+//! `BAROS_BASELINE` to add a column for another baros binary (see `support`). Tools that are not
+//! installed are left out. Each tool works in its own temporary directory, deleted
 //! before the next one starts. Every cell is the median of three repetitions, and the rows
 //! that commit into an empty repository start each repetition from a new one.
 
