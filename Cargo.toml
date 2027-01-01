@@ -35,3 +35,7 @@ strip = true
 [[bench]]
 name = "commands"
 harness = false
+
+[[bench]]
+name = "checkpoints"
+harness = false
