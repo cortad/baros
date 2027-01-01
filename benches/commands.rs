@@ -116,7 +116,10 @@ fn main() {
         format!("status across {SMALL_FILES} unchanged files"),
     ];
     let names: Vec<&str> = tools.iter().map(|t| t.name).collect();
-    println!("| median of {REPEATS} repetitions | {} |", names.join(" | "));
+    println!(
+        "| median of {REPEATS} repetitions | {} |",
+        names.join(" | ")
+    );
     println!("|---|{}", "---:|".repeat(names.len()));
     for (i, label) in labels.iter().enumerate() {
         let cells: Vec<&str> = columns.iter().map(|c| c[i].as_str()).collect();
