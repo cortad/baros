@@ -726,14 +726,29 @@ version's bytes at the same offset, then split into four byte planes by
 offset modulo 4. This puts the sign and exponent bytes of little-endian
 32-bit and 16-bit floats together, and those bytes rarely change. Each
 plane is compressed with zstd. A delta is kept only if it takes at most
-7/8 of the chunk; otherwise the chunk is stored whole.
+7/8 of the chunk. Otherwise the chunk is stored whole.
 
-A delta keeps the id of the chunk it stands for. Reading one decodes it
-and checks the result against that id. Reading a chunk decodes at most 16
-deltas, counting those its base needs in turn, and a chunk whose delta
-would need more is stored whole. Deltas exist only in your repository's
-`.baros/objects`. A checkpoint saved under a new name each time, such as
-`step-1000.pt`, has no previous version and is stored whole.
+A delta keeps the id of the chunk it stands for. Before a delta is kept,
+baros decodes it and checks the result against that id, and stores the
+chunk whole if they differ. Reading one decodes it and checks it again.
+Reading a chunk decodes at most 16 deltas, counting those its base needs
+in turn, and a chunk whose delta would need more is stored whole. Deltas
+exist only in your repository's `.baros/objects`. A checkpoint saved
+under a new name each time, such as `step-1000.pt`, has no previous
+version and is stored whole. To get the saving, keep the latest
+checkpoint at one path, such as `checkpoints/latest.pt`, and commit it
+after each save.
+
+Deltas cost time. In the [checkpoint benchmark](#a-training-runs-checkpoints),
+a commit of a PyTorch checkpoint with Adam's state took about 2.7 times
+as long as without deltas, and a checkout about 1.8 times as long. To
+store every version whole instead, run `baros config core.deltas false`.
+
+Deltas are new in baros 0.3.0, and baros 0.2.x cannot read them. Once
+0.3.0 has stored a delta in a repository, 0.2.x reports those chunks as
+missing, and `baros fetch` cannot bring back a version that was never
+pushed. To go back to 0.2.x, push from 0.3.0 first: a remote receives
+every chunk whole.
 
 Chunks, trees, commits, and run records are immutable objects, each stored
 once under its BLAKE3 hash. Objects are written using an atomic rename
@@ -847,44 +862,46 @@ scratch on the bytes of baros's own sources. It uses AdamW and the
 learning rate schedule nanoGPT uses for a small character-level model.
 It saves a checkpoint every 100 steps for 1000 steps, in two forms:
 safetensors with the weights, and a PyTorch file with the weights and
-the optimizer state, laid out the way `torch.save` writes it. Each tool
+the optimizer state, in the zip layout `torch.save` uses. The PyTorch
+files have not yet been loaded with `torch.load`. Each tool
 commits the ten checkpoints one after another at the same path, then
 checks out every version. The benchmark compares each checkout with the
 original checkpoint byte for byte.
 
 These results are from one run on a Mac (macOS, Darwin 25.5). git with
 LFS and DVC were not installed there, so they are missing from the
-table. The baros 0.2.1 column is the release before deltas, which stores
+table. The baros 0.2.2 column is the release before deltas, which stores
 every version whole. Times compare only within this run.
 
-| 10 checkpoints | baros | baros 0.2.1 | git |
+| 10 checkpoints | baros | baros 0.2.2 | git |
 |---|---:|---:|---:|
-| safetensors, weights, 4.9 MiB each, 49.2 MiB in all: stored | 42.2 MiB | 49.2 MiB | 45.8 MiB |
-| time to commit a checkpoint, median | 68 ms | 30 ms | 169 ms |
-| time to check out a version, median | 42 ms | 23 ms | 37 ms |
-| time to check out a version, slowest | 52 ms | 25 ms | 37 ms |
-| PyTorch, weights and Adam state, 14.8 MiB each, 148.0 MiB in all: stored | 129.0 MiB | 148.0 MiB | 136.1 MiB |
-| time to commit a checkpoint, median | 160 ms | 41 ms | 411 ms |
-| time to check out a version, median | 55 ms | 25 ms | 85 ms |
-| time to check out a version, slowest | 66 ms | 26 ms | 101 ms |
+| safetensors, weights, 4.9 MiB each, 49.2 MiB in all: stored | 41.8 MiB | 49.2 MiB | 45.8 MiB |
+| time to commit a checkpoint, median | 77 ms | 36 ms | 178 ms |
+| time to check out a version, median | 39 ms | 26 ms | 43 ms |
+| time to check out a version, slowest | 53 ms | 28 ms | 46 ms |
+| PyTorch, weights and Adam state, 14.8 MiB each, 148.0 MiB in all: stored | 128.2 MiB | 148.0 MiB | 136.1 MiB |
+| time to commit a checkpoint, median | 177 ms | 66 ms | 455 ms |
+| time to check out a version, median | 64 ms | 35 ms | 102 ms |
+| time to check out a version, slowest | 80 ms | 37 ms | 114 ms |
 
-With deltas, baros stored 14% less than 0.2.1 for the safetensors
-series and 13% less for the PyTorch series, and 8% and 5% less than
+With deltas, baros stored 15% less than 0.2.2 for the safetensors
+series and 13% less for the PyTorch series, and 9% and 6% less than
 git. The saving is small. After 100 steps of AdamW, the XOR of the low
 two bytes of each 32-bit weight does not compress at all. Most of the
 saving comes from the plane of sign and exponent bytes, which the XOR
 turns mostly into zeros.
 
-Deltas cost time. A commit took about twice as long as with 0.2.1 for
-the safetensors series and about four times as long for the PyTorch
+Deltas cost time. A commit took about twice as long as with 0.2.2 for
+the safetensors series and about 2.7 times as long for the PyTorch
 series, and still less than half as long as with git. A checkout took
-about twice as long as with 0.2.1. For the safetensors series, git's
-checkouts were faster than baros's.
+about 1.5 and 1.8 times as long as with 0.2.2. git's slowest checkout
+of the safetensors series was faster than baros's.
 
 To run this benchmark, install git, git-lfs, and DVC, then run the
-following from the root of the baros repository. Set
-`BAROS_BASELINE` to the path of another baros binary to add a column
-for it.
+following from the root of the baros repository. Tools that are not
+installed are left out. Set `BAROS_BASELINE` to the path of another
+baros binary to add a column for it, and `BAROS_BENCH_SERIES` to a
+directory to keep the checkpoints there.
 
 ```sh
 cargo bench --bench checkpoints
