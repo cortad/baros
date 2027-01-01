@@ -583,8 +583,8 @@ baros pull
 baros push
 ```
 
-`pull` takes the name of a remote, not a branch: `baros pull origin`
-updates the current branch from the same branch on `origin`.
+`baros pull origin` brings the current branch's namesake on `origin` into
+it, and `baros pull origin main` brings in `origin`'s `main` instead.
 
 Both `pull` and `merge` fast-forward when possible. Otherwise, baros
 merges the two histories file by file and creates a merge commit. A file

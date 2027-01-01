@@ -338,27 +338,32 @@ pub(super) fn download_chunks(repo: &Repo, mut missing: Vec<Id>) -> Result<()> {
     )
 }
 
-/// The second half of a pull: merges the remote's version of `branch`, which HEAD names, into
-/// it, as `fetched` left that version here.
+/// The second half of a pull: merges the remote's branch `theirs`, as `fetched` left it here,
+/// into `branch`, which HEAD names.
 pub fn merge_fetched(
     repo: &Repo,
     fetched: &Fetched,
     branch: &str,
+    theirs: &str,
     prefer: Option<Side>,
 ) -> Result<Merged> {
     let name = &fetched.remote;
-    let tracking = format!("refs/remotes/{name}/{branch}");
+    let tracking = format!("refs/remotes/{name}/{theirs}");
     if let Some((_, why)) = fetched.skipped.iter().find(|(key, _)| *key == tracking) {
-        bail!("cannot bring in {name}'s {branch}: {why}");
+        bail!("cannot bring in {name}'s {theirs}: {why}");
     }
-    let theirs = repo.read_ref(&tracking)?.with_context(|| {
-        format!("{name} has no branch named {branch}; `baros push` publishes it there")
+    let id = repo.read_ref(&tracking)?.with_context(|| {
+        if theirs == branch {
+            format!("{name} has no branch named {theirs}; `baros push` publishes it there")
+        } else {
+            format!("{name} has no branch named {theirs}")
+        }
     })?;
     merge_into_head(
         repo,
         branch,
-        &theirs,
-        &format!("Merge {name}/{branch} into {branch}"),
+        &id,
+        &format!("Merge {name}/{theirs} into {branch}"),
         prefer,
     )
 }
