@@ -32,14 +32,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
           toolchain: stable
           targets: ${{ matrix.target }}
-      - name: Check the tag against Cargo.toml
+      - name: Check the tag against Cargo.toml and main
         run: |
           version=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[0].version')
           test "$TAG" = "v$version"
+          git merge-base --is-ancestor HEAD origin/main
       - run: cargo build --release --locked --target "$TARGET"
       - name: Pack
         run: |
