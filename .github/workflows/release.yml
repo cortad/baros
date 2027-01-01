@@ -75,7 +75,9 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           if ! gh release view "$TAG" > /dev/null; then
-            gh release create "$TAG" --verify-tag --title "$TAG" \
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" \
               --notes "What changed is in [CHANGELOG.md](https://github.com/$GH_REPO/blob/$TAG/CHANGELOG.md)."
           fi
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" dist/* --clobber
+          gh release edit "$TAG" --draft=false
