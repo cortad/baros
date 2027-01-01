@@ -34,3 +34,7 @@ strip = true
 [[bench]]
 name = "commands"
 harness = false
+
+[[bench]]
+name = "workloads"
+harness = false
