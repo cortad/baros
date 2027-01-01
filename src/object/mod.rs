@@ -6,6 +6,7 @@ use std::fmt::Write;
 
 use anyhow::{Context, Result, bail};
 
+use crate::chunk;
 use crate::id::Id;
 
 mod check;
@@ -141,11 +142,17 @@ impl List {
         out.into_bytes()
     }
 
+    /// Reads a list, refusing a chunk length no chunker makes: none is empty, and none is longer
+    /// than [`chunk::MAX_SIZE`].
     pub fn decode(bytes: &[u8]) -> Result<List> {
         let chunks = body(bytes, "list")?
             .map(|line| {
                 let (id, len) = line.split_once(' ').context("malformed list entry")?;
-                Ok((parse_id(id)?, len.parse()?))
+                let len: u64 = len.parse()?;
+                if len == 0 || len > chunk::MAX_SIZE as u64 {
+                    bail!("a list entry gives a chunk of {len} bytes");
+                }
+                Ok((parse_id(id)?, len))
             })
             .collect::<Result<_>>()?;
         canonical(bytes, List { chunks }, List::encode, "list")
@@ -304,6 +311,17 @@ mod tests {
         assert!(List::decode(format!("list\n{id} 01\n").as_bytes()).is_err());
         let commit = format!("commit\ntree {id}\nauthor Ana <a@b> +5\n\nmessage\n");
         assert!(Commit::decode(commit.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn lists_refuse_chunk_lengths_no_chunker_makes() {
+        let id = Id::of(b"chunk");
+        for len in [0, chunk::MAX_SIZE as u64 + 1, u64::MAX] {
+            let list = format!("list\n{id} {len}\n");
+            assert!(List::decode(list.as_bytes()).is_err(), "{len}");
+        }
+        let list = format!("list\n{id} {}\n", chunk::MAX_SIZE);
+        assert_eq!(List::decode(list.as_bytes()).unwrap().chunks.len(), 1);
     }
 
     #[test]

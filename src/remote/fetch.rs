@@ -8,7 +8,7 @@ use super::{Remote, missing_hint, named, open, url};
 use crate::history::reachable;
 use crate::id::Id;
 use crate::merge::{Merged, Side, fast_forward, merge_into_head};
-use crate::object::{Kind, List, check_run_id};
+use crate::object::{Kind, check_run_id};
 use crate::pool;
 use crate::repo::{Head, Repo, check_ref_name, clashes};
 use crate::snapshot::Snapshot;
@@ -277,7 +277,8 @@ pub fn fill(repo: &Repo, files: &Snapshot) -> Result<()> {
     let mut seen = HashSet::new();
     for leaf in files.values() {
         let chunks = match leaf.content.kind {
-            Kind::List => List::decode(&repo.store.read(&leaf.content.id)?)?
+            Kind::List => repo
+                .list(&leaf.content.id)?
                 .chunks
                 .into_iter()
                 .map(|(id, _)| id)

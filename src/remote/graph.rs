@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use anyhow::{Context, Result};
 
 use crate::id::Id;
-use crate::object::{Kind, List, Run};
+use crate::object::{Kind, Run};
 use crate::repo::Repo;
 
 /// Enough parallel requests to keep a bucket busy; a local directory does not mind.
@@ -54,7 +54,8 @@ pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node
                 (e.content.id, node)
             })
             .collect(),
-        Node::List => List::decode(&repo.store.read(id)?)?
+        Node::List => repo
+            .list(id)?
             .chunks
             .into_iter()
             .map(|(c, _)| (c, Node::Chunk))
