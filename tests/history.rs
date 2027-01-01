@@ -337,3 +337,52 @@ fn an_interrupted_init_can_be_finished() {
     fs::write(shipped.join(".baros/config"), "[remote \"origin\"]\n").unwrap();
     assert!(fails(&shipped, &["init"]).contains("did not make, with config in it"));
 }
+
+#[test]
+fn log_follows_one_model_through_the_history() {
+    let r = repo();
+    let models = r.root.join("models");
+    fs::create_dir(&models).unwrap();
+    let commit = |message: &str| {
+        ok(&r.root, &["add", "."]);
+        ok(&r.root, &["commit", "-m", message]);
+    };
+    fs::write(models.join("extractor.bin"), noise(1 << 20, 10)).unwrap();
+    fs::write(models.join("classifier.bin"), noise(1 << 20, 20)).unwrap();
+    commit("Both models");
+    fs::write(models.join("classifier.bin"), noise(1 << 20, 30)).unwrap();
+    commit("Retrain the classifier");
+    fs::write(r.root.join("notes.txt"), "lr 3e-4\n").unwrap();
+    commit("Notes");
+    fs::write(models.join("extractor.bin"), noise(1 << 20, 40)).unwrap();
+    commit("Retrain the extractor");
+    fs::remove_file(models.join("extractor.bin")).unwrap();
+    commit("Retire the extractor");
+
+    let messages = |args: &[&str]| -> Vec<String> {
+        ok(&models, args)
+            .lines()
+            .map(|l| {
+                let rest = l.split_once(' ').unwrap().1;
+                rest.split_once(") ").map_or(rest, |(_, m)| m).to_owned()
+            })
+            .collect()
+    };
+    assert_eq!(
+        messages(&["log", "--oneline", "--", "extractor.bin"]),
+        [
+            "Retire the extractor",
+            "Retrain the extractor",
+            "Both models"
+        ]
+    );
+    assert_eq!(
+        messages(&["log", "--oneline", "-n", "1", "--", "classifier.bin"]),
+        ["Retrain the classifier"]
+    );
+    assert_eq!(
+        messages(&["log", "--oneline", "HEAD~2", "--", "."]),
+        ["Retrain the classifier", "Both models"]
+    );
+    assert!(messages(&["log", "--oneline", "--", "missing.bin"]).is_empty());
+}
