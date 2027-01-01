@@ -1,9 +1,11 @@
+use std::path::Path;
+
 use anyhow::Result;
 
 use crate::compare::{all_runs, describe};
 use crate::history::{chunks, first_parents, shared};
 use crate::id::Id;
-use crate::object::Commit;
+use crate::object::{Commit, Kind};
 use crate::output::{bold, clean, date, dim, duration, green, metrics, number, red, size, yellow};
 use crate::repo::{Head, Repo};
 use crate::snapshot::{Snapshot, flatten};
@@ -46,14 +48,28 @@ fn decoration(labels: &[(Id, String)], id: &Id) -> String {
     }
 }
 
-pub fn log(repo: &Repo, rev: Option<&str>, max: Option<usize>, oneline: bool) -> Result<()> {
+pub fn log(
+    repo: &Repo,
+    cwd: &Path,
+    rev: Option<&str>,
+    max: Option<usize>,
+    oneline: bool,
+    paths: &[String],
+) -> Result<()> {
     let start = repo.resolve(rev.unwrap_or("HEAD"))?;
+    let specs = worktree::specs(repo, cwd, paths)?;
     let labels = labels(repo)?;
-    for (i, entry) in first_parents(repo, start)
-        .take(max.unwrap_or(usize::MAX))
-        .enumerate()
-    {
+    let mut shown = 0;
+    for entry in first_parents(repo, start) {
+        if Some(shown) == max {
+            break;
+        }
         let (id, commit) = entry?;
+        if !specs.is_empty() && !changes_any(repo, &commit, &specs)? {
+            continue;
+        }
+        let i = shown;
+        shown += 1;
         let decor = decoration(&labels, &id);
         if oneline {
             println!(
@@ -69,6 +85,41 @@ pub fn log(repo: &Repo, rev: Option<&str>, max: Option<usize>, oneline: bool) ->
         print_commit(&id, &commit, &decor);
     }
     Ok(())
+}
+
+/// Whether `commit` changed any of `specs` from its first parent, or holds one as the first
+/// commit.
+fn changes_any(repo: &Repo, commit: &Commit, specs: &[String]) -> Result<bool> {
+    let parent = match commit.parents.first() {
+        Some(parent) => Some(repo.commit(parent)?.tree),
+        None => None,
+    };
+    for spec in specs {
+        let before = parent
+            .map(|tree| lookup(repo, tree, spec))
+            .transpose()?
+            .flatten();
+        if lookup(repo, commit.tree, spec)? != before {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What `path` names in `tree`, with its executable bit: a file, a directory's tree, or
+/// nothing when no such path is there.
+fn lookup(repo: &Repo, tree: Id, path: &str) -> Result<Option<(Id, bool)>> {
+    let (mut kind, mut id, mut exec) = (Kind::Tree, tree, false);
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        if kind != Kind::Tree {
+            return Ok(None);
+        }
+        let Some(entry) = repo.tree(&id)?.entries.into_iter().find(|e| e.name == part) else {
+            return Ok(None);
+        };
+        (kind, id, exec) = (entry.content.kind, entry.content.id, entry.exec);
+    }
+    Ok(Some((id, exec)))
 }
 
 fn print_commit(id: &Id, commit: &Commit, decor: &str) {

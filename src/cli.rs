@@ -43,7 +43,7 @@ pub enum Command {
         #[arg(short, long)]
         message: String,
     },
-    /// Show the history of a branch or version
+    /// Show the history of a branch or version, or only the commits that changed some paths
     Log {
         /// Where the history starts; HEAD when left out
         rev: Option<String>,
@@ -53,6 +53,9 @@ pub enum Command {
         /// One line per commit
         #[arg(long)]
         oneline: bool,
+        /// Only commits that changed these files or directories, after `--`
+        #[arg(last = true, value_name = "path")]
+        paths: Vec<String>,
     },
     /// Show a version or a run
     Show {

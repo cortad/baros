@@ -99,6 +99,9 @@ A few other conveniences carry over from `git`.
 
 - `baros status -s` gives a short listing of changes.
 - `baros log -n 5` shows the last five commits.
+- `baros log -- models/extractor.bin` shows only the commits that changed
+  that file, such as one model among several kept in the same
+  repository. A directory works too.
 - `baros checkout` accepts a branch name, a commit, or a run ID.
 - `baros tag -d <name>` deletes a tag.
 - `baros -C path/to/project status` runs `status` in another directory.
