@@ -55,7 +55,7 @@ fn main() {
         ),
         "time to commit one append, median".to_owned(),
         format!(
-            "{CHECKPOINTS} checkpoints of a real training run, {} each: stored, average of {MODELS} runs",
+            "{CHECKPOINTS} checkpoints of a real training run, {} each: stored, average of {MODELS} models",
             size(models[0].full[0].len())
         ),
         "stored for each new checkpoint, average".to_owned(),
