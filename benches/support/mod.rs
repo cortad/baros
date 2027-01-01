@@ -1,6 +1,7 @@
 //! What both benchmarks share: the tools they compare, how each one saves and checks out, and
 //! the helpers that run them and measure what they store. `BAROS_BASELINE` names another baros
-//! binary, relative or absolute, measured as "baros (baseline)" beside the one being built.
+//! binary, absolute or relative to the crate root, where cargo runs benchmarks, measured as
+//! "baros (baseline)" beside the one being built.
 #![allow(dead_code)]
 
 use std::fs::{self, File};
@@ -98,9 +99,15 @@ pub fn tools() -> Vec<Tool> {
 /// The other baros binary `BAROS_BASELINE` names, made absolute, since every tool runs with its
 /// own temporary repository as the working directory.
 fn baseline() -> Option<PathBuf> {
-    std::env::var_os("BAROS_BASELINE")
-        .and_then(|path| fs::canonicalize(path).ok())
-        .filter(|path| path.is_file())
+    let named = std::env::var_os("BAROS_BASELINE")?;
+    let found = fs::canonicalize(&named).ok().filter(|path| path.is_file());
+    if found.is_none() {
+        eprintln!(
+            "BAROS_BASELINE names {}, which is no file here; measuring without a baseline",
+            Path::new(&named).display()
+        );
+    }
+    found
 }
 
 /// Whether a tool can run here. `baros (baseline)` is another build of baros, measured beside this

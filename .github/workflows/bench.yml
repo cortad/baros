@@ -39,7 +39,7 @@ jobs:
           BASELINE: ${{ inputs.baseline }}
         run: |
           git fetch --no-tags --depth 1 origin -- "$BASELINE"
-          sha=$(git rev-parse FETCH_HEAD)
+          sha=$(git rev-parse 'FETCH_HEAD^{commit}')
           git fetch --no-tags --unshallow origin main
           git merge-base --is-ancestor "$sha" FETCH_HEAD || { echo "baseline $sha is not on main" >&2; exit 1; }
           git worktree add --detach "$RUNNER_TEMP/baseline" "$sha"
