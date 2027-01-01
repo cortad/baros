@@ -10,6 +10,7 @@ pub mod cli;
 pub mod commands;
 mod compare;
 mod config;
+pub mod delta;
 mod fs;
 mod history;
 pub mod id;
