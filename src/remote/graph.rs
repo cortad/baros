@@ -20,6 +20,16 @@ pub(super) enum Node {
     Run,
 }
 
+impl Node {
+    pub(super) fn of(kind: Kind) -> Node {
+        match kind {
+            Kind::Tree => Node::Tree,
+            Kind::List => Node::List,
+            Kind::Blob => Node::Chunk,
+        }
+    }
+}
+
 pub(super) fn object_key(id: &Id) -> String {
     let hex = id.to_string();
     format!("objects/{}/{}", &hex[..2], &hex[2..])
@@ -45,14 +55,7 @@ pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node
             .tree(id)?
             .entries
             .into_iter()
-            .map(|e| {
-                let node = match e.content.kind {
-                    Kind::Tree => Node::Tree,
-                    Kind::List => Node::List,
-                    Kind::Blob => Node::Chunk,
-                };
-                (e.content.id, node)
-            })
+            .map(|e| (e.content.id, Node::of(e.content.kind)))
             .collect(),
         Node::List => repo
             .list(id)?
@@ -70,14 +73,7 @@ pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node
                     .map(|c| (c, Node::Commit)),
             );
             if let Some(series) = run.series {
-                out.push((
-                    series.id,
-                    if series.kind == Kind::List {
-                        Node::List
-                    } else {
-                        Node::Chunk
-                    },
-                ));
+                out.push((series.id, Node::of(series.kind)));
             }
             out
         }

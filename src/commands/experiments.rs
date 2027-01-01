@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use crate::compare::{self, all_runs, describe};
 use crate::object::{Outcome, Run, check_metric_name, check_run_id};
 use crate::output::{date, dim, duration, green, metrics, red};
+use crate::remote;
 use crate::repo::Repo;
 use crate::run::{self, Plan};
 use crate::worktree;
@@ -78,6 +79,9 @@ pub fn runs(
             if repo.read_ref(&format!("refs/runs/{id}"))?.is_none() {
                 bail!("no run named {id} (see `baros runs`); nothing was deleted");
             }
+        }
+        for id in delete {
+            remote::refuse_delete(repo, &repo.run(id)?, delete)?;
         }
         for id in delete {
             repo.delete_ref(&format!("refs/runs/{id}"))?;

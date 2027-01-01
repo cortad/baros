@@ -271,7 +271,52 @@ command passes through to the caller.
 When you push, the remote receives every run it doesn't have yet. Each
 run brings its record (command line, message, parameters, metrics,
 author, and host name), the tracked files as they were when it started,
-including uncommitted edits, and any outputs it kept.
+and any outputs it kept.
+
+Tracked files whose content differs from the commit the run started from
+are the run's uncommitted edits. A push keeps their content on the
+machine the run was made on. Someone who fetches the run sees its
+record and can compare it with other runs and versions; `compare` shows
+a large edited file's size and where its edits stayed. Checking the run
+out or merging it needs the edits, and so does a diff of an edited file
+of 256 KiB or more. Without them, the command fails with a message that
+names the run, the files, the machine they stayed on, and who can send
+them.
+
+To share the edits of one run, name it:
+
+```sh
+baros push --with-edits <run>
+```
+
+Repeat `--with-edits` to name several runs. It works for runs the remote
+already has, and sends only edits this repository holds. After every
+push, baros lists the runs whose edits it kept and the runs whose edits it
+sent, with the paths of the files. A run you fetched without its edits is
+listed with the machine they stayed on, since no push of yours can send
+them.
+
+A tag or branch at a run's outputs, a commit made on top of them, or a
+run started from them would send the edits along with the rest of the
+outputs commit. In that case the push stops and names each such run, its
+files and the tag, branch or run that reaches them, with one command that
+names them all. Check the files, then run that command, or delete the
+tag or run, or push another branch. The run is what lets a push see that
+the outputs commit holds edits, so `baros runs --delete` keeps a run with
+uncommitted edits while a tag, a branch, another run or a working tree's
+detached HEAD reaches its outputs, even after `--with-edits` sent them to
+one remote. Delete that tag, branch or run, or check out a branch in that
+working tree, first.
+
+The remote still receives the name, size and content hash of each edited
+file. Anyone who can read the remote can test guesses against the hash,
+so a short or guessable value, such as a password, a short key or a
+flag, can be recovered from it. A long random token can't. Keep
+credentials in the environment rather than in tracked files.
+
+Versions of baros before 0.2.2 sent uncommitted edits in full. Runs
+pushed with those versions carry their edits on the remote, and no
+command removes them. If one of them held a credential, revoke it.
 
 Before writing the record, baros replaces the values of arguments and
 parameters whose names indicate credentials with `***`. It also masks
@@ -281,8 +326,8 @@ The command itself receives its original arguments.
 The `-m` message of a run is prose, where a word such as `token` names
 no credential, so baros masks only values in it that have the form of a
 known access token. baros stores file contents as they are, so a
-credential written into a tracked file reaches the remote with the run,
-even if you never commit it.
+credential in a committed file, or in an output the run kept, reaches
+the remote as it is.
 
 A secret with neither a name nor a known shape, such as a bare password
 argument, is kept as given. Pass such secrets through the environment,
@@ -588,6 +633,10 @@ commits, trees, lists of chunks, and run records. The contents of the files
 stay on the remote until a checkout or a push to another remote needs
 them.
 
+To check out a run on your laptop that ran on uncommitted edits, first
+send those edits from the training machine with
+`baros push --with-edits <run>`.
+
 `clone` is equivalent to initializing a repository, fetching its history,
 and checking out `main`, or the first branch if the remote has no `main`.
 
@@ -605,7 +654,8 @@ out every version in between. If the destination is missing chunks that
 your repository has left on other remotes, baros fetches them from
 those remotes, keeps a local copy, and tells you how many it downloaded.
 The destination receives the complete contents of the files in
-the history you push.
+the history you push, except the uncommitted edits of runs, which follow
+the rules in [What gets shared](#what-gets-shared).
 
 ### Concurrent pushes
 

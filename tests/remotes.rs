@@ -3,26 +3,7 @@ mod common;
 use std::fs;
 use std::path::PathBuf;
 
-use tempfile::TempDir;
-
 use common::*;
-
-fn remote_pair() -> (TempDir, PathBuf, PathBuf, String) {
-    let dir = tempfile::tempdir().unwrap();
-    let shared = dir.path().join("shared").display().to_string();
-    let ana = dir.path().join("ana");
-    fs::create_dir(&ana).unwrap();
-    ok(&ana, &["init"]);
-    fs::write(ana.join("config.yaml"), "lr: 1e-3\n").unwrap();
-    fs::write(ana.join("weights.bin"), noise(6 << 20, 9)).unwrap();
-    ok(&ana, &["add", "."]);
-    ok(&ana, &["commit", "-m", "Baseline"]);
-    ok(&ana, &["remote", "add", "origin", &shared]);
-    ok(&ana, &["push"]);
-    ok(dir.path(), &["clone", &shared, "bo"]);
-    let bo = dir.path().join("bo");
-    (dir, ana, bo, shared)
-}
 
 #[test]
 fn clone_checks_out_the_files() {

@@ -160,7 +160,9 @@ pub enum Command {
         #[arg(long, value_name = "metric", allow_hyphen_values = true)]
         sort: Option<String>,
         /// Delete these runs from this repository; a copy already pushed stays on the remote,
-        /// and the next fetch brings it back
+        /// and the next fetch brings it back. A run with uncommitted edits is kept while a
+        /// branch, tag, other run or detached HEAD reaches its outputs, since the run is what
+        /// keeps a push from sending them through it
         #[arg(short, long, value_name = "run", num_args = 1.., conflicts_with_all = ["rev", "sort"])]
         delete: Vec<String>,
     },
@@ -190,11 +192,28 @@ pub enum Command {
         action: Option<RemoteAction>,
     },
     /// Send a branch to a remote, with every run and tag it lacks
+    ///
+    /// A push sends the branch's commits, the tags and runs the remote lacks, and everything
+    /// they hold: a run's record, its metrics, its kept outputs and the tracked files it ran on.
+    /// Of those files, the ones whose content differs from the commit the run started from, its
+    /// uncommitted edits, go without their content, which stays on this machine unless the run
+    /// is named with --with-edits. A push that would send it anyway, through a branch, a tag or
+    /// a run that reaches the run's outputs, stops and names the files. Edits this repository
+    /// does not hold, as in a run fetched without them, are never sent. Both hold only while
+    /// the run is here, so `runs --delete` keeps it while such a ref or a detached HEAD is.
+    ///
+    /// The remote still receives each edited file's name, size and content hash. A short or
+    /// guessable value, such as a password or a flag, can be recovered from the hash by trying
+    /// guesses, so keep credentials in the environment rather than in tracked files.
     Push {
         /// The remote; origin, or the only one, when left out
         remote: Option<String>,
         /// The branch; the current one when left out
         branch: Option<String>,
+        /// Also send the content of <run>'s uncommitted edits, as far as this repository holds
+        /// them, whether or not the remote has the run already; repeat it for several runs
+        #[arg(long, value_name = "run")]
+        with_edits: Vec<String>,
     },
     /// Bring in a remote's branches, runs and tags, leaving file contents until a checkout
     Fetch {

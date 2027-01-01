@@ -34,6 +34,24 @@ pub fn flatten(repo: &Repo, tree: &Id) -> Result<Snapshot> {
     Ok(walk.out)
 }
 
+/// The file at `path` in `tree`, reading only the trees on the way to it.
+pub fn find(repo: &Repo, tree: &Id, path: &str) -> Result<Option<FileRef>> {
+    let mut tree = *tree;
+    let mut names = path.split('/').peekable();
+    while let Some(name) = names.next() {
+        let entries = repo.tree(&tree)?.entries;
+        let Some(entry) = entries.into_iter().find(|e| e.name == name) else {
+            return Ok(None);
+        };
+        match (names.peek(), entry.content.kind) {
+            (Some(_), Kind::Tree) => tree = entry.content.id,
+            (None, kind) if kind != Kind::Tree => return Ok(Some(entry.content)),
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 /// The longest path a version may hold, in bytes; it also bounds how deep trees can nest.
 const MAX_PATH: usize = 4096;
 
