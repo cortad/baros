@@ -16,7 +16,7 @@ use crate::config::Config;
 use crate::fs::write_atomic_in;
 use crate::id::Id;
 use crate::lock::Lock;
-use crate::object::{Commit, Run, Signature, Tree, check_run_id};
+use crate::object::{Commit, List, Run, Signature, Tree, check_run_id};
 use crate::store::Store;
 
 pub const DIR: &str = ".baros";
@@ -151,6 +151,11 @@ impl Repo {
 
     pub fn tree(&self, id: &Id) -> Result<Tree> {
         Tree::decode(&self.store.read(id)?).with_context(|| format!("{} is not a tree", id.short()))
+    }
+
+    pub fn list(&self, id: &Id) -> Result<List> {
+        List::decode(&self.store.read(id)?)
+            .with_context(|| format!("{} is not a chunk list", id.short()))
     }
 
     pub fn run(&self, name: &str) -> Result<Run> {
