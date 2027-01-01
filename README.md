@@ -26,9 +26,17 @@ checkpoints.
 
 ## Installation
 
-baros runs on Linux and macOS and ships as a single executable. Prebuilt
-binaries are available with [each release](https://github.com/cortad/baros/releases).
-The Linux binaries need glibc 2.34 or newer.
+baros runs on Linux and macOS and ships as a single executable. Until the
+0.2.0 downloads are published, install the newest version from source with
+Cargo (Rust 1.89 or newer):
+
+```sh
+cargo install --locked --git https://github.com/cortad/baros
+```
+
+Prebuilt binaries are available with [each release](https://github.com/cortad/baros/releases).
+The Linux binaries need glibc 2.34 or newer. The 0.1.0 binaries do not yet
+include several working trees per repository or ranking runs by a metric.
 
 Each archive comes with a `.sha256` file. Check the download against it
 before unpacking.
@@ -38,12 +46,6 @@ sha256sum -c baros-<tag>-<target>.tar.gz.sha256
 ```
 
 On macOS, use `shasum -a 256 -c` instead.
-
-You can also build and install baros from source with Cargo.
-
-```sh
-cargo install --locked --git https://github.com/cortad/baros
-```
 
 ## Getting started
 
