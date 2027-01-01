@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Once;
 
 use anyhow::{Context, Result, bail};
 use ureq::Agent;
@@ -45,6 +46,19 @@ impl WebIdentity {
             session,
             endpoint,
         }))
+    }
+
+    /// Says on stderr which role baros signs as. The variables usually come from a Kubernetes
+    /// service account or a CI job, not from the person running baros. Said once per command.
+    pub(super) fn announce(&self) {
+        static ANNOUNCED: Once = Once::new();
+        ANNOUNCED.call_once(|| {
+            eprintln!(
+                "signing S3 requests as the role {:?} from AWS_ROLE_ARN; set AWS_ACCESS_KEY_ID \
+                 and AWS_SECRET_ACCESS_KEY to use other keys",
+                self.role
+            );
+        });
     }
 
     /// Exchanges the token for the role's keys with AssumeRoleWithWebIdentity, which takes no
