@@ -6,12 +6,15 @@ Notable changes to baros, newest first. Versions follow [Semantic Versioning](ht
 
 ### Added
 
-- A new version of a file of 256 KiB or more is stored as deltas against the previous version of the same path, where that is clearly smaller. Each new chunk is XORed with the previous version's bytes at the same offset, split into four byte planes and compressed with zstd. Reading a chunk decodes at most 16 deltas and checks the result against the chunk's id. Remotes still receive and store every object whole.
-- `benches/checkpoints` trains a small GPT from scratch, saves a checkpoint every 100 steps as safetensors and as a PyTorch file, and measures what baros, git, git with LFS and DVC store for the series and how long commits and checkouts take. In one run on a Mac, ten checkpoints took 42.2 MiB instead of 49.2 MiB as safetensors, and 129.0 MiB instead of 148.0 MiB as PyTorch files with Adam's state. git stored 45.8 MiB and 136.1 MiB.
+- A new version of a file of 256 KiB or more is stored as deltas against the previous version of the same path, when the delta takes at most 7/8 of the chunk. Each new chunk is XORed with the previous version's bytes at the same offset, split into four byte planes and compressed with zstd. Each delta is decoded and checked against the chunk's id before it is kept, and the chunk is stored whole if they differ. Reading a chunk decodes at most 16 deltas and checks the result against the chunk's id. Remotes still receive and store every object whole.
+- `baros config core.deltas false` stores every version whole.
+- A small edit to a large file now stores little more than the edit. In `cargo bench --bench commands` with a 64 MiB checkpoint, measured at 1e77b46 on a Mac, a 4 KiB edit stored 8 KiB instead of 1.4 MiB with 0.2.2.
+- `benches/checkpoints` trains a small GPT from scratch, saves a checkpoint every 100 steps as safetensors and as a PyTorch file, and measures what baros and git store for the series, plus git with LFS and DVC where they are installed, and how long commits and checkouts take. In one run on a Mac at 1e77b46, ten checkpoints took 41.8 MiB instead of 49.2 MiB with 0.2.2 as safetensors, and 128.2 MiB instead of 148.0 MiB as PyTorch files with Adam's state. git stored 45.8 MiB and 136.1 MiB. `BAROS_BENCH_SERIES=<dir>` keeps the checkpoints.
 
 ### Changed
 
-- Adding a new version of such a file takes longer, and so does checking one out. In the same run, a safetensors commit took 68 ms instead of 30 ms, and a checkout took 42 ms instead of 23 ms.
+- This release changes the repository format, so it ships as 0.3.0. Once it has stored a delta, baros 0.2.x reports those chunks as missing, and `baros fetch` cannot bring back a version that was never pushed. To go back to 0.2.x, push from 0.3.0 first: a remote receives every chunk whole.
+- Adding a new version of such a file takes longer, and so does checking one out. In the same run, a commit took 77 ms instead of 36 ms for safetensors and 177 ms instead of 66 ms for PyTorch files, and a checkout took 39 ms instead of 26 ms and 64 ms instead of 35 ms.
 
 ## 0.2.2
 
