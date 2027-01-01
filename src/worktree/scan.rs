@@ -1,14 +1,16 @@
 use std::collections::BTreeMap;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
-use ignore::WalkBuilder;
+use ignore::{DirEntry, WalkBuilder, WalkState};
 
 use super::{IGNORE_FILE, Spec, covered, covers};
 use crate::fs::TEMP_PREFIX;
 use crate::index::Index;
 use crate::output::clean;
+use crate::pool;
 use crate::repo::{DIR, Repo};
 
 /// The files on disk under `specs`: everything the walk finds outside `.baros`, `.git` and what
@@ -54,24 +56,27 @@ pub(super) fn scan(
                 .iter()
                 .any(|s| covers(s, rel) || covers(rel, s))
         })
-        .build();
-    let mut found = BTreeMap::new();
-    for entry in walker {
-        let entry = entry?;
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            continue;
-        }
-        let rel = entry
-            .path()
-            .strip_prefix(&repo.root)
-            .context("walked outside the repository")?;
-        let path = rel
-            .to_str()
-            .with_context(|| format!("{} is not a UTF-8 path", rel.display()))?;
-        if covered(specs, path) {
-            found.insert(path.to_owned(), entry.metadata()?);
-        }
+        .threads(pool::cores())
+        .build_parallel();
+    let files = Mutex::new(Vec::new());
+    let failed = Mutex::new(None);
+    walker.run(|| {
+        Box::new(|entry| match file(&repo.root, specs, entry) {
+            Ok(Some(found)) => {
+                files.lock().unwrap().push(found);
+                WalkState::Continue
+            }
+            Ok(None) => WalkState::Continue,
+            Err(e) => {
+                failed.lock().unwrap().get_or_insert(e);
+                WalkState::Quit
+            }
+        })
+    });
+    if let Some(e) = failed.into_inner().unwrap() {
+        return Err(e);
     }
+    let mut found: BTreeMap<String, Metadata> = files.into_inner().unwrap().into_iter().collect();
     let hidden: Vec<&String> = index
         .entries
         .keys()
@@ -85,6 +90,29 @@ pub(super) fn scan(
         }
     }
     Ok(found)
+}
+
+/// The path and metadata of a file the walk found under `specs`, or None for anything else.
+fn file(
+    root: &Path,
+    specs: &[Spec],
+    entry: Result<DirEntry, ignore::Error>,
+) -> Result<Option<(String, Metadata)>> {
+    let entry = entry?;
+    if !entry.file_type().is_some_and(|t| t.is_file()) {
+        return Ok(None);
+    }
+    let rel = entry
+        .path()
+        .strip_prefix(root)
+        .context("walked outside the repository")?;
+    let path = rel
+        .to_str()
+        .with_context(|| format!("{} is not a UTF-8 path", rel.display()))?;
+    if !covered(specs, path) {
+        return Ok(None);
+    }
+    Ok(Some((path.to_owned(), entry.metadata()?)))
 }
 
 /// The first directory on the way to `path` that is a symbolic link. Files below one are read
