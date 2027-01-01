@@ -44,7 +44,8 @@ pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
         pool::cores(),
         &stale,
         |&(path, meta)| -> Result<(String, Entry)> {
-            let content = store(repo, path, meta)?;
+            let was = before.entries.get(path).map(|e| e.leaf.content);
+            let content = store(repo, path, meta, was)?;
             Ok((
                 path.clone(),
                 Entry {
