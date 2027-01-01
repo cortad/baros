@@ -61,6 +61,14 @@ fn a_stale_push_is_refused_and_pull_merges_other_files() {
 }
 
 #[test]
+fn a_push_run_again_sends_only_what_the_remote_lacks() {
+    let (_dir, ana, bo, _) = remote_pair();
+    let (sent, already) = push_counts(&push_again_after_refusal(&ana, &bo));
+    assert!(sent <= 3, "sent {sent} objects again");
+    assert!(already >= 4, "found only {already} objects on the remote");
+}
+
+#[test]
 fn pull_with_local_changes_says_how_to_go_on() {
     let (_dir, ana, bo, _) = remote_pair();
     fs::write(bo.join("batch.yaml"), "batch: 64\n").unwrap();

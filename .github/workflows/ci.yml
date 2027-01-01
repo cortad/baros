@@ -65,6 +65,37 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
 
+  s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      minio:
+        image: minio/minio:edge-cicd
+        env:
+          MINIO_ROOT_USER: baros-ci
+          MINIO_ROOT_PASSWORD: baros-ci-only
+        ports:
+          - 127.0.0.1:9000:9000
+    env:
+      AWS_ACCESS_KEY_ID: baros-ci
+      AWS_SECRET_ACCESS_KEY: baros-ci-only
+      AWS_REGION: us-east-1
+      AWS_ENDPOINT_URL_S3: http://127.0.0.1:9000
+      BAROS_TEST_BUCKET: baros-ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: curl --retry 30 --retry-delay 1 --retry-all-errors -sf http://127.0.0.1:9000/minio/health/live
+      - run: aws s3api create-bucket --bucket "$BAROS_TEST_BUCKET"
+      - run: cargo test --locked --test s3 -- --nocapture
+
   msrv:
     runs-on: ubuntu-latest
     timeout-minutes: 20

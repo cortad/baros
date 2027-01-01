@@ -46,14 +46,15 @@ impl Remote for Dir {
         Ok(Some(bytes))
     }
 
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool> {
         let path = self.root.join(key);
-        if !fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64) {
+        let write = !fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64);
+        if write {
             write_atomic_in(&path, bytes, false)
                 .with_context(|| format!("cannot write {key} to {}", self.root.display()))?;
         }
         self.pending.push(path);
-        Ok(())
+        Ok(write)
     }
 
     fn exists(&self, key: &str) -> Result<bool> {

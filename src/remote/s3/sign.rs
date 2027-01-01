@@ -1,24 +1,21 @@
 use std::fmt::Write;
 
-use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
-use ureq::Body;
-use ureq::http::Response;
 
 use super::{Bucket, Signed};
 use crate::output::civil_date;
 use crate::repo::now_ms;
 
 impl Bucket {
-    /// Signs and sends one request with AWS Signature Version 4.
-    pub(super) fn send(
+    /// The headers that sign one request with AWS Signature Version 4, dated now. Every attempt
+    /// at a request is signed again, since a signature is only valid for a few minutes.
+    pub(super) fn signature(
         &self,
         method: &str,
         target: &Signed,
-        headers: &[(&str, &str)],
         body: &[u8],
-    ) -> Result<Response<Body>> {
+    ) -> Vec<(&'static str, String)> {
         let now = now_ms() / 1000;
         let (y, mo, d) = civil_date(now.div_euclid(86_400));
         let secs = now.rem_euclid(86_400);
@@ -60,39 +57,9 @@ impl Bucket {
             self.keys.access,
             hex(&hmac(&key, to_sign.as_bytes()))
         );
-
-        let mut url = format!("{}://{}{}", self.scheme, self.host, target.path);
-        if !target.query.is_empty() {
-            url.push('?');
-            url.push_str(&target.query);
-        }
-        let mut all: Vec<(&str, &str)> = signed
-            .iter()
-            .map(|(k, v)| (*k, v.as_str()))
-            .filter(|(k, _)| *k != "host")
-            .collect();
-        all.push(("authorization", &authorization));
-        all.extend_from_slice(headers);
-        let result = match method {
-            "GET" => all
-                .iter()
-                .fold(self.agent.get(&url), |r, (k, v)| r.header(*k, *v))
-                .call(),
-            "DELETE" => all
-                .iter()
-                .fold(self.agent.delete(&url), |r, (k, v)| r.header(*k, *v))
-                .call(),
-            "HEAD" => all
-                .iter()
-                .fold(self.agent.head(&url), |r, (k, v)| r.header(*k, *v))
-                .call(),
-            "PUT" => all
-                .iter()
-                .fold(self.agent.put(&url), |r, (k, v)| r.header(*k, *v))
-                .send(body),
-            _ => bail!("unsupported method {method}"),
-        };
-        result.with_context(|| format!("cannot reach {}", self.host))
+        signed.retain(|(k, _)| *k != "host");
+        signed.push(("authorization", authorization));
+        signed
     }
 }
 

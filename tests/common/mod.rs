@@ -77,6 +77,41 @@ pub fn noise(len: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
+/// The objects a push says it sent, and those it says the remote had already.
+pub fn push_counts(said: &str) -> (usize, usize) {
+    let line = said
+        .lines()
+        .find_map(|l| l.strip_prefix("sent "))
+        .unwrap_or_else(|| panic!("no count of sent objects in {said:?}"));
+    let already = line
+        .split_once("; ")
+        .map_or(0, |(_, rest)| leading_number(rest));
+    (leading_number(line), already)
+}
+
+fn leading_number(text: &str) -> usize {
+    match text.split_whitespace().next().map(str::parse) {
+        Some(Ok(n)) => n,
+        _ => panic!("{text:?} does not start with a number"),
+    }
+}
+
+/// `bo` moves the branch, then `ana` pushes a new checkpoint. The remote refuses it after its
+/// objects are stored, since `ana` has not seen `bo`'s commit. Returns what `ana`'s push said
+/// once it has pulled and pushed again.
+pub fn push_again_after_refusal(ana: &Path, bo: &Path) -> String {
+    fs::write(bo.join("batch.yaml"), "batch: 64\n").unwrap();
+    ok(bo, &["add", "batch.yaml"]);
+    ok(bo, &["commit", "-m", "Batch size"]);
+    ok(bo, &["push"]);
+    fs::write(ana.join("step2000.bin"), noise(6 << 20, 11)).unwrap();
+    ok(ana, &["add", "step2000.bin"]);
+    ok(ana, &["commit", "-m", "Step 2000"]);
+    assert!(fails(ana, &["push"]).contains("baros pull"));
+    ok(ana, &["pull"]);
+    said(ana, &["push"])
+}
+
 pub fn repo() -> Repo {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("project");

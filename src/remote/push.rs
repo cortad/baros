@@ -13,6 +13,9 @@ use crate::repo::{Head, Repo, check_ref_name, clashes};
 pub struct Pushed {
     pub objects: usize,
     pub bytes: u64,
+    /// Objects the push meant to send and found on the remote already, which is what a push
+    /// run again after a failure skips.
+    pub already: usize,
     pub moved: Option<(Option<Id>, Id)>,
     pub runs: usize,
     pub tags: usize,
@@ -94,8 +97,13 @@ pub fn push(repo: &Repo, remote_name: Option<&str>, branch: Option<&str>) -> Res
         send.extend(lacking);
     }
     let send: Vec<Id> = send.into_iter().collect();
-    let sizes = pool::map(TRANSFERS, &send, |id| upload(repo, remote.as_ref(), id));
-    let bytes = sizes.into_iter().sum::<Result<u64>>()?;
+    let (mut objects, mut bytes) = (0, 0);
+    for sent in pool::map(TRANSFERS, &send, |id| upload(repo, remote.as_ref(), id)) {
+        if let Some(size) = sent? {
+            objects += 1;
+            bytes += size;
+        }
+    }
 
     let key = format!("refs/heads/{branch}");
     let current = remote.get(&key)?.map(|b| parse_ref(&b, &key)).transpose()?;
@@ -151,8 +159,9 @@ pub fn push(repo: &Repo, remote_name: Option<&str>, branch: Option<&str>) -> Res
         }
     }
     Ok(Pushed {
-        objects: send.len(),
+        objects,
         bytes,
+        already: send.len() - objects,
         moved,
         runs: runs.len(),
         tags: tags.len(),
@@ -212,8 +221,9 @@ fn collect(
     Ok(())
 }
 
-fn upload(repo: &Repo, remote: &dyn Remote, id: &Id) -> Result<u64> {
+/// Sends one object and returns its size, or `None` when the remote had it already.
+fn upload(repo: &Repo, remote: &dyn Remote, id: &Id) -> Result<Option<u64>> {
     let bytes = repo.store.read(id)?;
-    remote.put(&object_key(id), &bytes)?;
-    Ok(bytes.len() as u64)
+    let sent = remote.put(&object_key(id), &bytes)?;
+    Ok(sent.then_some(bytes.len() as u64))
 }

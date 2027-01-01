@@ -1,18 +1,23 @@
 mod config;
+mod request;
+mod retry;
 mod sign;
 
-use std::thread;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use ureq::http::Response;
-use ureq::{Agent, Body};
+use ureq::Agent;
 
 use super::Remote;
-use crate::object::MAX_OBJECT;
 use crate::repo::now_ms;
 use config::{Aws, Credentials, credentials, endpoint_host, env, profile_value};
+use request::{Method, Reply, after};
 use sign::encode;
+
+/// Objects at least this large are looked up before they are sent. A lookup costs one round
+/// trip, and a push run again after a failure then skips the chunks it stored the first time
+/// instead of uploading them again.
+const LOOK_FIRST: usize = 64 << 10;
 
 /// A remote in an S3-compatible bucket: AWS S3, Cloudflare R2, MinIO and the rest that honour
 /// conditional writes. Refs move with `If-Match` on the ETag the writer last read, new keys are
@@ -77,7 +82,6 @@ impl Bucket {
         let agent = Agent::config_builder()
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_global(Some(Duration::from_secs(600)))
             .max_redirects(0)
             .build()
             .new_agent();
@@ -105,8 +109,8 @@ impl Bucket {
             .unwrap_or_default();
         let stale = self.conditional_put(&probe, b"3", ("if-match", "\"0\""))?;
         let current = self.conditional_put(&probe, b"4", ("if-match", &etag))?;
-        let mut response = self.send("DELETE", &self.url(Some(&probe), &[]), &[], b"")?;
-        check(&mut response, "delete the probe")?;
+        let deleted = self.request(Method::Delete, &self.url(Some(&probe), &[]), &[], b"")?;
+        check(&deleted, "delete the probe")?;
         if !created || recreated || stale || !current {
             bail!("this bucket ignores conditional writes, so refs cannot move safely in it");
         }
@@ -136,24 +140,12 @@ impl Bucket {
     }
 
     fn get_with_etag(&self, key: &str) -> Result<Option<(Vec<u8>, String)>> {
-        let mut response = self.send("GET", &self.url(Some(key), &[]), &[], b"")?;
-        if response.status().as_u16() == 404 {
+        let reply = self.request(Method::Get, &self.url(Some(key), &[]), &[], b"")?;
+        if reply.status == 404 {
             return Ok(None);
         }
-        check(&mut response, &format!("read {key}"))?;
-        let etag = response
-            .headers()
-            .get("etag")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-        let bytes = response
-            .body_mut()
-            .with_config()
-            .limit(MAX_OBJECT)
-            .read_to_vec()
-            .with_context(|| format!("cannot read {key}"))?;
-        Ok(Some((bytes, etag)))
+        check(&reply, &format!("read {key}"))?;
+        Ok(Some((reply.body, reply.etag)))
     }
 
     /// Writes `key` unless it exists. Returns whether this call created it.
@@ -161,19 +153,16 @@ impl Bucket {
         self.conditional_put(key, bytes, ("if-none-match", "*"))
     }
 
+    /// Writes `key` under `condition` and returns whether this write took effect. When the
+    /// bucket refuses a retry, the attempt before it may have landed with only its reply lost,
+    /// so the key is read back: if it holds `bytes`, the write is this one.
     fn conditional_put(&self, key: &str, bytes: &[u8], condition: (&str, &str)) -> Result<bool> {
-        for attempt in 0.. {
-            let mut response = self.send("PUT", &self.url(Some(key), &[]), &[condition], bytes)?;
-            match response.status().as_u16() {
-                412 => return Ok(false),
-                409 if attempt < 4 => thread::sleep(Duration::from_millis(50 << attempt)),
-                _ => {
-                    check(&mut response, &format!("write {key}"))?;
-                    return Ok(true);
-                }
-            }
+        let reply = self.request(Method::Put, &self.url(Some(key), &[]), &[condition], bytes)?;
+        if reply.status != 412 {
+            check(&reply, &format!("write {key}"))?;
+            return Ok(true);
         }
-        unreachable!()
+        Ok(reply.attempts > 1 && self.get(key)?.as_deref() == Some(bytes))
     }
 }
 
@@ -187,16 +176,25 @@ impl Remote for Bucket {
         Ok(self.get_with_etag(key)?.map(|(bytes, _)| bytes))
     }
 
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        self.put_if_absent(key, bytes).map(drop)
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool> {
+        if bytes.len() >= LOOK_FIRST && self.exists(key)? {
+            return Ok(false);
+        }
+        let absent = [("if-none-match", "*")];
+        let reply = self.request(Method::Put, &self.url(Some(key), &[]), &absent, bytes)?;
+        if reply.status == 412 {
+            return Ok(reply.attempts > 1);
+        }
+        check(&reply, &format!("write {key}"))?;
+        Ok(true)
     }
 
     fn exists(&self, key: &str) -> Result<bool> {
-        let mut response = self.send("HEAD", &self.url(Some(key), &[]), &[], b"")?;
-        if response.status().as_u16() == 404 {
+        let reply = self.request(Method::Head, &self.url(Some(key), &[]), &[], b"")?;
+        if reply.status == 404 {
             return Ok(false);
         }
-        check(&mut response, &format!("look up {key}"))?;
+        check(&reply, &format!("look up {key}"))?;
         Ok(true)
     }
 
@@ -209,13 +207,10 @@ impl Remote for Bucket {
             if let Some(token) = &token {
                 query.push(("continuation-token", token));
             }
-            let mut response = self.send("GET", &self.url(None, &query), &[], b"")?;
-            check(&mut response, &format!("list {prefix}"))?;
-            let xml = response
-                .body_mut()
-                .with_config()
-                .limit(64 << 20)
-                .read_to_string()?;
+            let reply = self.request(Method::Get, &self.url(None, &query), &[], b"")?;
+            check(&reply, &format!("list {prefix}"))?;
+            let xml = String::from_utf8(reply.body)
+                .with_context(|| format!("the listing of {prefix} is not UTF-8"))?;
             keys.extend(
                 tags(&xml, "Key").filter_map(|k| k.strip_prefix(&self.prefix).map(str::to_owned)),
             );
@@ -239,24 +234,16 @@ impl Remote for Bucket {
     }
 }
 
-/// Turns an error response into an error that carries S3's own code and message.
-fn check(response: &mut Response<Body>, doing: &str) -> Result<()> {
-    let status = response.status();
+/// Turns an error reply into an error that carries S3's own code and message.
+fn check(reply: &Reply, doing: &str) -> Result<()> {
+    let status = reply.status;
     if status.is_success() {
         return Ok(());
     }
-    let header = response
-        .headers()
-        .get("x-amz-bucket-region")
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(1 << 20)
-        .read_to_string()
-        .unwrap_or_default();
-    let region = header
+    let body = String::from_utf8_lossy(&reply.body);
+    let region = reply
+        .region
+        .clone()
         .or_else(|| tags(&body, "Region").next())
         .filter(|r| is_region(r));
     if let Some(region) = region.filter(|_| matches!(status.as_u16(), 301 | 400)) {
@@ -266,7 +253,8 @@ fn check(response: &mut Response<Body>, doing: &str) -> Result<()> {
     }
     let code = tags(&body, "Code").next().unwrap_or_default();
     let message = tags(&body, "Message").next().unwrap_or_default();
-    bail!("cannot {doing}: {status} {code} {message}")
+    let tries = after(reply.attempts);
+    bail!("cannot {doing}{tries}: {status} {code} {message}")
 }
 
 fn is_region(name: &str) -> bool {
