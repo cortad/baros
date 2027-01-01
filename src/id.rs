@@ -22,6 +22,14 @@ impl Id {
         Some(Id(bytes))
     }
 
+    pub fn from_bytes(bytes: [u8; 32]) -> Id {
+        Id(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
     pub fn short(&self) -> String {
         self.to_string()[..10].to_owned()
     }
