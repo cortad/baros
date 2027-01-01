@@ -83,7 +83,7 @@ impl Bucket {
             .max_redirects(0)
             .build()
             .new_agent();
-        let keys = Keys::load(&region, is_aws(&host))?;
+        let keys = Keys::load(&region)?;
         Ok(Bucket {
             agent,
             scheme,
@@ -279,15 +279,6 @@ fn is_region(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Whether a bucket endpoint's authority belongs to AWS. An EC2 instance's or a container's
-/// keys go to nobody else: an R2 or MinIO user who forgot their keys should be told so, and
-/// the session token is credential material even without its secret.
-fn is_aws(host: &str) -> bool {
-    let name = host.split(':').next().unwrap_or_default();
-    let name = name.to_ascii_lowercase();
-    name.ends_with(".amazonaws.com") || name.ends_with(".amazonaws.com.cn")
-}
-
 /// The text of every `<name>` element, with XML's escapes undone.
 fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = String> + 'a {
     let (open, close) = (format!("<{name}>"), format!("</{name}>"));
@@ -310,26 +301,6 @@ fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = String> + 'a {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_aws_endpoints_count_as_aws() {
-        for host in [
-            "checkpoints.s3.us-east-1.amazonaws.com",
-            "s3.cn-north-1.amazonaws.com.cn",
-            "S3.EU-WEST-1.AMAZONAWS.COM:443",
-        ] {
-            assert!(is_aws(host), "{host}");
-        }
-        for host in [
-            "abc.r2.cloudflarestorage.com",
-            "127.0.0.1:9000",
-            "[::1]:9000",
-            "s3.amazonaws.com.example.net",
-            "notamazonaws.com",
-        ] {
-            assert!(!is_aws(host), "{host}");
-        }
-    }
 
     #[test]
     fn reads_list_responses() {

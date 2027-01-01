@@ -1,7 +1,6 @@
 //! Who is asking: the keys requests are signed with, found in the order the AWS tools look for
 //! them, and fetched again before they expire so a long push outlives them.
 
-mod metadata;
 mod process;
 mod sha1;
 mod sso;
@@ -29,7 +28,6 @@ const AHEAD: i64 = 300;
 const RETRY_FETCH: i64 = 30;
 
 const NONE: &str = "no S3 credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or configure the active profile in ~/.aws";
-const NO_ROLE: &str = "no S3 credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, configure the active profile in ~/.aws, or run on an EC2 instance with a role";
 
 #[derive(Clone)]
 pub(super) struct Credentials {
@@ -90,8 +88,6 @@ enum Source {
     Process(String),
     Sso(sso::Sso),
     WebIdentity(sts::WebIdentity),
-    Container(metadata::Container),
-    Instance(String),
 }
 
 /// The keys in use, shared by every thread of a transfer.
@@ -121,16 +117,13 @@ impl Held {
 
 impl Keys {
     /// Finds the keys the AWS tools would use: the environment's static keys, then the active
-    /// profile's static keys, `credential_process` and SSO login, then a web identity token,
-    /// container credentials, and last the EC2 instance role. The last two are the machine's
-    /// own keys, and are used only when `aws` says the bucket is on AWS.
-    pub(super) fn load(region: &str, aws: bool) -> Result<Keys> {
+    /// profile's static keys, `credential_process` and SSO login, and last a web identity
+    /// token. The machine's own keys, from container credentials or an EC2 instance role, are
+    /// never used.
+    pub(super) fn load(region: &str) -> Result<Keys> {
         let agent = agent();
-        let source = source(region, aws)?;
-        let keys = match (&source, fetch(&source, &agent)) {
-            (Source::Instance(_), keys) => keys.context(NO_ROLE)?,
-            (_, keys) => keys?,
-        };
+        let source = source(region)?;
+        let keys = fetch(&source, &agent)?;
         Ok(Keys {
             source,
             agent,
@@ -158,7 +151,7 @@ impl Keys {
     }
 }
 
-fn source(region: &str, aws: bool) -> Result<Source> {
+fn source(region: &str) -> Result<Source> {
     if let (Some(access), Some(secret)) = (env("AWS_ACCESS_KEY_ID"), env("AWS_SECRET_ACCESS_KEY")) {
         let token = env("AWS_SESSION_TOKEN");
         let keys = Credentials::new(access, secret, token, None, "the environment")?;
@@ -182,20 +175,10 @@ fn source(region: &str, aws: bool) -> Result<Source> {
     if let Some(web) = sts::WebIdentity::configured(region)? {
         return Ok(Source::WebIdentity(web));
     }
-    if !aws {
-        bail!(NONE);
-    }
-    if let Some(container) = metadata::Container::configured()? {
-        return Ok(Source::Container(container));
-    }
-    if env("AWS_EC2_METADATA_DISABLED").is_some_and(|v| v.eq_ignore_ascii_case("true")) {
-        bail!(NONE);
-    }
-    Ok(Source::Instance(metadata::instance_endpoint()?))
+    bail!(NONE)
 }
 
-/// The client credentials are fetched with. The metadata addresses either answer at once or
-/// do not exist, so waiting long to connect only delays the error on machines without them.
+/// The client credentials are fetched with.
 fn agent() -> Agent {
     Agent::config_builder()
         .http_status_as_error(false)
@@ -212,8 +195,6 @@ fn fetch(source: &Source, agent: &Agent) -> Result<Credentials> {
         Source::Process(command) => process::run(command),
         Source::Sso(sso) => sso.fetch(agent),
         Source::WebIdentity(web) => web.fetch(agent),
-        Source::Container(container) => container.fetch(agent),
-        Source::Instance(endpoint) => metadata::instance(endpoint, agent),
     }
 }
 

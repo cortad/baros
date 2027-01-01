@@ -524,12 +524,17 @@ baros looks for the region in the following order.
 
 If the bucket is in another region, baros reports which region to set.
 
-For credentials, baros first looks for `AWS_ACCESS_KEY_ID` and
-`AWS_SECRET_ACCESS_KEY`, along with `AWS_SESSION_TOKEN` if present.
-It then falls back to the active profile in `~/.aws/credentials`.
+baros looks for credentials in the following order.
 
-baros does not read credentials from single sign-on, instance roles,
-or `credential_process`.
+1. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, along with
+   `AWS_SESSION_TOKEN` if present
+2. The active profile's keys in `~/.aws/credentials`
+3. The active profile's `credential_process`
+4. The active profile's single sign-on, after `aws sso login`
+5. `AWS_WEB_IDENTITY_TOKEN_FILE` with `AWS_ROLE_ARN`
+
+If none of these supplies keys, baros stops with `no S3 credentials`.
+It never uses container credentials or an EC2 instance role.
 
 Set `AWS_ENDPOINT_URL_S3` to the endpoint of your object store to use
 R2, MinIO, or another S3-compatible service. Bucket names containing
