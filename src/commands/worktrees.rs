@@ -262,7 +262,7 @@ fn resolved(path: &Path) -> Result<PathBuf> {
                         if at.symlink_metadata().is_ok() {
                             bail!(
                                 "{} is a link to something that does not exist",
-                                at.display()
+                                clean(&at.display().to_string())
                             );
                         }
                     }

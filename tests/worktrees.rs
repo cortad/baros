@@ -303,7 +303,6 @@ fn a_path_that_reaches_the_repository_through_dot_dot_changes_nothing() {
 }
 
 #[cfg(unix)]
-#[cfg(unix)]
 #[test]
 fn a_dangling_link_that_making_the_path_would_bring_to_life_is_refused() {
     let r = committed();
@@ -315,6 +314,7 @@ fn a_dangling_link_that_making_the_path_would_bring_to_life_is_refused() {
     assert!(!r.root.join(".baros/refs/heads/y").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_link_reached_after_dot_dot_is_followed_before_anything_is_made() {
     let r = committed();
