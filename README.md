@@ -488,6 +488,12 @@ baros clone /shared/experiments
 creates the directory if it doesn't exist, and writes a small marker
 there before saving the remote.
 
+A remote holds every object whole. Chunks that your repository keeps as
+deltas (see [How it works](#how-it-works)) are decoded before they are
+uploaded, and `fetch` and `clone` store what they download whole. A
+remote takes as much space for a series of checkpoints as the chunks of
+every version you push.
+
 For an object store, use an `s3://` URL in place of the directory.
 
 ```sh
@@ -661,6 +667,24 @@ identical chunks found in different files.
 baros uses a gear hash in the style of FastCDC, with a minimum chunk size
 of 256 KiB, an average of 1 MiB, and a maximum of 4 MiB.
 
+Between two checkpoints of one training run, every weight changes a
+little, so the two versions share no chunks. For a file of 256 KiB or
+more, baros stores each new chunk as a delta against the previous version
+of the same file: the version the index held when you ran `add`, or when
+a run stored its outputs. The chunk's bytes are XORed with the previous
+version's bytes at the same offset, then split into four byte planes by
+offset modulo 4. This puts the sign and exponent bytes of little-endian
+32-bit and 16-bit floats together, and those bytes rarely change. Each
+plane is compressed with zstd. A delta is kept only if it takes at most
+7/8 of the chunk; otherwise the chunk is stored whole.
+
+A delta keeps the id of the chunk it stands for. Reading one decodes it
+and checks the result against that id. Reading a chunk decodes at most 16
+deltas, counting those its base needs in turn, and a chunk whose delta
+would need more is stored whole. Deltas exist only in your repository's
+`.baros/objects`. A checkpoint saved under a new name each time, such as
+`step-1000.pt`, has no previous version and is stored whole.
+
 Chunks, trees, commits, and run records are immutable objects, each stored
 once under its BLAKE3 hash. Objects are written using an atomic rename
 and checked against their hash whenever they're read. baros flushes
@@ -745,6 +769,60 @@ from the root of the baros repository.
 
 ```sh
 BAROS_BENCH_MB=1024 cargo bench --bench commands
+```
+
+### A training run's checkpoints
+
+How much space does a series of checkpoints from one training run take,
+when every weight changes from one checkpoint to the next?
+
+The [checkpoint benchmark](benches/checkpoints/main.rs) trains a GPT of
+1.3M parameters (4 layers, 160 dimensions, 4 heads, context 64) from
+scratch on the bytes of baros's own sources. It uses AdamW and the
+learning rate schedule nanoGPT uses for a small character-level model.
+It saves a checkpoint every 100 steps for 1000 steps, in two forms:
+safetensors with the weights, and a PyTorch file with the weights and
+the optimizer state, laid out the way `torch.save` writes it. Each tool
+commits the ten checkpoints one after another at the same path, then
+checks out every version. The benchmark compares each checkout with the
+original checkpoint byte for byte.
+
+These results are from one run on a Mac (macOS, Darwin 25.5). git with
+LFS and DVC were not installed there, so they are missing from the
+table. The baros 0.2.1 column is the release before deltas, which stores
+every version whole. Times compare only within this run.
+
+| 10 checkpoints | baros | baros 0.2.1 | git |
+|---|---:|---:|---:|
+| safetensors, weights, 4.9 MiB each, 49.2 MiB in all: stored | 42.2 MiB | 49.2 MiB | 45.8 MiB |
+| time to commit a checkpoint, median | 68 ms | 30 ms | 169 ms |
+| time to check out a version, median | 42 ms | 23 ms | 37 ms |
+| time to check out a version, slowest | 52 ms | 25 ms | 37 ms |
+| PyTorch, weights and Adam state, 14.8 MiB each, 148.0 MiB in all: stored | 129.0 MiB | 148.0 MiB | 136.1 MiB |
+| time to commit a checkpoint, median | 160 ms | 41 ms | 411 ms |
+| time to check out a version, median | 55 ms | 25 ms | 85 ms |
+| time to check out a version, slowest | 66 ms | 26 ms | 101 ms |
+
+With deltas, baros stored 14% less than 0.2.1 for the safetensors
+series and 13% less for the PyTorch series, and 8% and 5% less than
+git. The saving is small. After 100 steps of AdamW, the XOR of the low
+two bytes of each 32-bit weight does not compress at all. Most of the
+saving comes from the plane of sign and exponent bytes, which the XOR
+turns mostly into zeros.
+
+Deltas cost time. A commit took about twice as long as with 0.2.1 for
+the safetensors series and about four times as long for the PyTorch
+series, and still less than half as long as with git. A checkout took
+about twice as long as with 0.2.1. For the safetensors series, git's
+checkouts were faster than baros's.
+
+To run this benchmark, install git, git-lfs, and DVC, then run the
+following from the root of the baros repository. Set
+`BAROS_BASELINE` to the path of another baros binary to add a column
+for it.
+
+```sh
+cargo bench --bench checkpoints
 ```
 
 ## Name
