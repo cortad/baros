@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 const PATIENCE: Duration = Duration::from_secs(30);
+const MOMENT: Duration = Duration::from_secs(1);
 
 /// An exclusive advisory lock on one file, held for as long as the value lives. The kernel
 /// releases it when the process exits, so a crashed writer never leaves a stale lock behind.
@@ -14,32 +15,55 @@ pub struct Lock {
 }
 
 impl Lock {
+    /// Takes the lock, or gives up once another process has held it for thirty seconds.
     pub fn acquire(path: &Path) -> Result<Lock> {
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)
-            .with_context(|| format!("cannot open {}", path.display()))?;
-        let deadline = Instant::now() + PATIENCE;
-        let mut pause = Duration::from_millis(1);
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(Lock { _file: file }),
-                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
-                    thread::sleep(pause);
-                    pause = (pause * 2).min(Duration::from_millis(50));
-                }
-                Err(TryLockError::WouldBlock) => {
-                    bail!(
-                        "another baros process has held {} for {}s; wait for it to finish, or stop it",
-                        path.display(),
-                        PATIENCE.as_secs()
-                    )
-                }
-                Err(TryLockError::Error(e)) => {
-                    return Err(e).with_context(|| format!("cannot lock {}", path.display()));
-                }
+        let file = open(path)?;
+        if !try_within(&file, path, PATIENCE)? {
+            bail!(
+                "another baros process has held {} for {}s; wait for it to finish, or stop it",
+                path.display(),
+                PATIENCE.as_secs()
+            );
+        }
+        Ok(Lock { _file: file })
+    }
+
+    /// Takes the lock however long another process holds it, calling `waiting` once the wait
+    /// has lasted a moment. Ctrl-C ends the wait along with the process, as long as SIGINT
+    /// keeps its default action.
+    pub fn wait(path: &Path, waiting: impl FnOnce()) -> Result<Lock> {
+        let file = open(path)?;
+        if !try_within(&file, path, MOMENT)? {
+            waiting();
+            file.lock().with_context(|| format!("cannot lock {}", path.display()))?;
+        }
+        Ok(Lock { _file: file })
+    }
+}
+
+fn open(path: &Path) -> Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)
+        .with_context(|| format!("cannot open {}", path.display()))
+}
+
+/// Whether the lock on `file` was taken before `patience` ran out.
+fn try_within(file: &File, path: &Path, patience: Duration) -> Result<bool> {
+    let deadline = Instant::now() + patience;
+    let mut pause = Duration::from_millis(1);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(true),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(50));
+            }
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Error(e)) => {
+                return Err(e).with_context(|| format!("cannot lock {}", path.display()));
             }
         }
     }

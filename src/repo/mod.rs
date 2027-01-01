@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -92,10 +93,16 @@ impl Repo {
     }
 
     /// Serializes the commands that read or write the files of the working tree as a whole, so
-    /// that a checkout and an `add` never see each other half done. It is taken before
-    /// [`Repo::lock`], never while holding it.
+    /// that a checkout and an `add` never see each other half done. Hashing a large checkpoint
+    /// takes minutes, so it waits for as long as the other command holds it. It is taken once
+    /// per command, before [`Repo::lock`] and never while holding it.
     pub fn lock_worktree(&self) -> Result<Lock> {
-        Lock::acquire(&self.dir.join("worktree.lock"))
+        Lock::wait(&self.dir.join("worktree.lock"), || {
+            let _ = writeln!(
+                std::io::stderr(),
+                "waiting for another baros command to finish with the working tree"
+            );
+        })
     }
 
     pub fn head(&self) -> Result<Head> {
