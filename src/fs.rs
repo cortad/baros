@@ -64,7 +64,14 @@ pub fn write_atomic(target: &Path, bytes: &[u8], durable: bool) -> io::Result<()
     let (mut file, tmp) = temp_file(dir)?;
     let written = file
         .write_all(bytes)
-        .and_then(|()| if durable { file.sync_all() } else { Ok(()) })
+        .and_then(|()| {
+            if durable {
+                file.sync_all()
+            } else {
+                start_writeback(&file);
+                Ok(())
+            }
+        })
         .and_then(|()| fs::rename(&tmp, target));
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
@@ -101,8 +108,10 @@ pub fn write_atomic_in(target: &Path, bytes: &[u8], durable: bool) -> io::Result
 
 /// Files written without waiting for the disk, made durable together before anything that
 /// names them is written: one fsync per file on every core, then one per directory they were
-/// renamed into. On macOS a plain fsync leaves the bytes in the drive's cache; the full flush
-/// that `File::sync_all` does on the ref written afterwards empties it for all of them at once.
+/// renamed into. On Linux each file starts its writeback as soon as it is written, so most of
+/// it is on the disk by the time its fsync comes. On macOS a plain fsync leaves the bytes in the
+/// drive's cache; the full flush that `File::sync_all` does on the ref written afterwards
+/// empties it for all of them at once.
 #[derive(Default)]
 pub struct Pending(Mutex<Vec<PathBuf>>);
 
@@ -136,6 +145,18 @@ impl Pending {
         }
         synced
     }
+}
+
+/// Asks the kernel to start writing `file` to disk now, so the flush that follows finds most of
+/// it already there. Only Linux has the call; elsewhere the flush does all the waiting.
+fn start_writeback(file: &File) {
+    #[cfg(target_os = "linux")]
+    // SAFETY: the descriptor stays open for the call, which only schedules writeback.
+    unsafe {
+        libc::sync_file_range(file.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = file;
 }
 
 fn fsync(file: &File) -> io::Result<()> {
