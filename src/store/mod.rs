@@ -1,11 +1,12 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::delta::{self, Base, Frame};
-use crate::fs::{Pending, write_atomic_in};
+use crate::fs::{Pending, create_atomic_in, write_atomic_in};
 use crate::id::Id;
 use crate::object::{Kind, List, MAX_OBJECT};
 
@@ -25,7 +26,13 @@ const DELTA_SUFFIX: &str = ".delta";
 ///
 /// A chunk can instead be kept as a delta against the previous version of its file, in a file
 /// beside where the whole object would go. Reading decodes it and checks the result against its
-/// id like any object. Whole objects win when both forms exist.
+/// id like any object. Whole objects win when both forms exist. Two writers can encode one chunk
+/// against different bases, so a delta is only ever created, never replaced: replacing one
+/// could leave a frame whose base was decoded from the frame it replaced.
+///
+/// The file a delta names as its base may be a version that was only ever added and never
+/// committed. Its objects hold up every delta made against it, so anything that walks or prunes
+/// the store must count the bases named in `.delta` files as reachable.
 pub struct Store {
     objects: PathBuf,
     pending: Pending,
@@ -117,22 +124,18 @@ impl Store {
 
     /// The bytes a delta was made against.
     fn range(&self, base: &Base, budget: &mut u32) -> Result<Vec<u8>> {
-        let (at, end) = (base.offset, base.offset + base.len as u64);
         let pieces = match base.kind {
             Kind::List => self.placed(&base.id, budget)?,
             _ => vec![(base.id, 0, u64::MAX)],
         };
         let mut out = Vec::with_capacity(base.len);
         let mut chunk = Vec::new();
-        for (id, start, _) in pieces
-            .into_iter()
-            .filter(|&(_, s, n)| s < end && s + n > at)
-        {
+        for (id, span) in spans(&pieces, base.offset, base.len) {
             self.read_within(&id, &mut chunk, budget)?;
-            let from = at.saturating_sub(start) as usize;
-            let to = ((end - start) as usize).min(chunk.len());
-            ensure!(from < to, "a delta's base lies past the end of its file");
-            out.extend_from_slice(&chunk[from..to]);
+            let part = chunk
+                .get(span)
+                .context("a delta's base lies past the end of its file")?;
+            out.extend_from_slice(part);
         }
         ensure!(
             out.len() == base.len,
@@ -193,12 +196,24 @@ impl Store {
         if self.whole_len(id).is_some() || self.has_delta(id) {
             return self.insert(id, bytes);
         }
-        let Some(frame) = previous.encode(bytes, at)? else {
+        match previous.encode(bytes, at)? {
+            Some((frame, base)) => self.insert_frame(id, bytes, &frame, &base),
+            None => self.insert(id, bytes),
+        }
+    }
+
+    /// Keeps `frame` in place of the chunk `bytes` when it is clearly smaller and decodes back
+    /// to the chunk against `base`, and stores the chunk whole otherwise, so an object the store
+    /// accepted can always be read. A delta already in place is left as it is: another writer
+    /// may have made it against a different base.
+    fn insert_frame(&self, id: &Id, bytes: &[u8], frame: &[u8], base: &[u8]) -> Result<()> {
+        if frame.len() > bytes.len() / 8 * 7 || !decodes_to(frame, base, id) {
             return self.insert(id, bytes);
-        };
+        }
         let path = self.delta_path(id);
-        write_atomic_in(&path, &frame, false)
-            .with_context(|| format!("cannot write object {id}"))?;
+        if create_atomic_in(&path, frame).is_err() || !self.has_delta(id) {
+            return self.insert(id, bytes);
+        }
         self.pending.push(path);
         Ok(())
     }
@@ -213,6 +228,32 @@ impl Store {
     pub fn root(&self) -> &Path {
         &self.objects
     }
+}
+
+/// The pieces of a file that hold its bytes `at..at + len`, each with the part of it that does.
+/// Writing a delta and reading one both find its base bytes through this.
+fn spans(
+    pieces: &[(Id, u64, u64)],
+    at: u64,
+    len: usize,
+) -> impl Iterator<Item = (Id, Range<usize>)> + '_ {
+    let end = at + len as u64;
+    pieces
+        .iter()
+        .filter(move |&&(_, start, n)| start < end && start + n > at)
+        .map(move |&(id, start, n)| {
+            let from = at.saturating_sub(start) as usize;
+            (id, from..(end - start).min(n) as usize)
+        })
+}
+
+/// Whether `frame` decodes to the chunk `id` against `base`.
+fn decodes_to(frame: &[u8], base: &[u8], id: &Id) -> bool {
+    let mut out = Vec::new();
+    Frame::parse(frame)
+        .and_then(|frame| frame.apply(base, &mut out))
+        .is_ok()
+        && Id::of(&out) == *id
 }
 
 #[cfg(test)]

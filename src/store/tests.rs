@@ -232,6 +232,70 @@ fn a_malformed_or_wrong_delta_is_corrupt() {
     }
 }
 
+/// `frame` with its first two planes swapped, lengths included, so it still parses and
+/// decompresses.
+fn with_planes_swapped(frame: &[u8]) -> Vec<u8> {
+    let sizes = delta::HEADER_LEN - 16;
+    let size = |p: usize| u32::from_le_bytes(frame[sizes + 4 * p..][..4].try_into().unwrap());
+    let (first, second) = (size(0), size(1));
+    let mut out = frame[..delta::HEADER_LEN].to_vec();
+    out[sizes..sizes + 4].copy_from_slice(&second.to_le_bytes());
+    out[sizes + 4..sizes + 8].copy_from_slice(&first.to_le_bytes());
+    let (a, rest) = frame[delta::HEADER_LEN..].split_at(first as usize);
+    let (b, rest) = rest.split_at(second as usize);
+    out.extend([b, a, rest].concat());
+    out
+}
+
+#[test]
+fn a_frame_that_does_not_decode_to_its_chunk_is_stored_whole() {
+    let (_dir, store) = store();
+    let (old, new) = (checkpoint(1 << 16, 0), checkpoint(1 << 16, 1));
+    let id = Id::of(&new);
+    let base = Base {
+        kind: Kind::Blob,
+        id: Id::of(&old),
+        offset: 0,
+        len: old.len(),
+    };
+    let good = delta::encode(&new, &base, &old).unwrap();
+    let bad = with_planes_swapped(&good);
+    let mut decoded = Vec::new();
+    Frame::parse(&bad)
+        .unwrap()
+        .apply(&old, &mut decoded)
+        .unwrap();
+    assert_ne!(decoded, new);
+
+    store.insert_frame(&id, &new, &bad, &old).unwrap();
+    assert!(store.path(&id).exists() && !store.delta_path(&id).exists());
+    assert_eq!(store.read(&id).unwrap(), new);
+
+    fs::remove_file(store.path(&id)).unwrap();
+    store.insert_frame(&id, &new, &good, &old).unwrap();
+    assert!(!store.path(&id).exists() && store.has_delta(&id));
+}
+
+#[test]
+fn a_delta_in_place_is_never_replaced() {
+    let (_dir, store) = store();
+    let was = put(&store, &checkpoint(1 << 20, 0), None);
+    let now = put(&store, &checkpoint(1 << 20, 1), Some(was));
+    let id = chunks(&store, &now)[0];
+    let path = store.delta_path(&id);
+    let first = fs::read(&path).unwrap();
+    crate::fs::create_atomic_in(&path, b"another writer's frame").unwrap();
+    assert_eq!(fs::read(&path).unwrap(), first);
+    let left: Vec<_> = fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_string_lossy().starts_with(crate::fs::TEMP_PREFIX)
+        })
+        .collect();
+    assert!(left.is_empty(), "the temporary file is removed");
+}
+
 #[test]
 fn both_forms_live_side_by_side_and_the_whole_one_wins() {
     let (_dir, store) = store();
@@ -264,7 +328,10 @@ fn both_forms_live_side_by_side_and_the_whole_one_wins() {
     );
     let mut previous = store.previous(was).unwrap();
     store.insert_against(&id, bytes, at, &mut previous).unwrap();
-    assert!(store.has_delta(&id));
+    assert!(
+        store.path(&id).exists(),
+        "a torn delta is left in place and the chunk stored whole"
+    );
     assert_eq!(store.read(&id).unwrap(), bytes);
     store.persist().unwrap();
 }
