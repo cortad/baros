@@ -17,7 +17,7 @@ use serde_json::Value;
 use ureq::http::Response;
 use ureq::{Agent, Body};
 
-use super::config::{Aws, env, profile_value};
+use super::config::{Aws, check_profile, env, profile_value};
 use super::tags;
 use crate::repo::now_ms;
 
@@ -29,6 +29,7 @@ const AHEAD: i64 = 300;
 const RETRY_FETCH: i64 = 30;
 
 const NONE: &str = "no S3 credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, or configure the active profile in ~/.aws";
+const NO_ROLE: &str = "no S3 credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, configure the active profile in ~/.aws, or run on an EC2 instance with a role";
 
 #[derive(Clone)]
 pub(super) struct Credentials {
@@ -121,12 +122,13 @@ impl Held {
 impl Keys {
     /// Finds the keys the AWS tools would use: the environment's static keys, then the active
     /// profile's static keys, `credential_process` and SSO login, then a web identity token,
-    /// container credentials, and last the EC2 instance role.
-    pub(super) fn load(region: &str) -> Result<Keys> {
+    /// container credentials, and last the EC2 instance role. The last two are the machine's
+    /// own keys, and are used only when `aws` says the bucket is on AWS.
+    pub(super) fn load(region: &str, aws: bool) -> Result<Keys> {
         let agent = agent();
-        let source = source(region)?;
+        let source = source(region, aws)?;
         let keys = match (&source, fetch(&source, &agent)) {
-            (Source::Instance(_), keys) => keys.context(NONE)?,
+            (Source::Instance(_), keys) => keys.context(NO_ROLE)?,
             (_, keys) => keys?,
         };
         Ok(Keys {
@@ -156,12 +158,13 @@ impl Keys {
     }
 }
 
-fn source(region: &str) -> Result<Source> {
+fn source(region: &str, aws: bool) -> Result<Source> {
     if let (Some(access), Some(secret)) = (env("AWS_ACCESS_KEY_ID"), env("AWS_SECRET_ACCESS_KEY")) {
         let token = env("AWS_SESSION_TOKEN");
         let keys = Credentials::new(access, secret, token, None, "the environment")?;
         return Ok(Source::Fixed(keys));
     }
+    check_profile()?;
     let key = |name| profile_value(Aws::Credentials, name);
     if let (Some(access), Some(secret)) = (key("aws_access_key_id"), key("aws_secret_access_key")) {
         let token = key("aws_session_token");
@@ -178,6 +181,9 @@ fn source(region: &str) -> Result<Source> {
     }
     if let Some(web) = sts::WebIdentity::configured(region)? {
         return Ok(Source::WebIdentity(web));
+    }
+    if !aws {
+        bail!(NONE);
     }
     if let Some(container) = metadata::Container::configured()? {
         return Ok(Source::Container(container));

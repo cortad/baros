@@ -86,43 +86,82 @@ pub(super) enum Aws {
     Credentials,
 }
 
+/// Profile settings that choose where the keys come from and that baros does not read yet.
+const UNREAD: [&str; 3] = ["role_arn", "credential_source", "web_identity_token_file"];
+
 pub(super) fn profile() -> String {
     env("AWS_PROFILE").unwrap_or_else(|| "default".to_owned())
 }
 
+/// Fails when the active profile cannot be used as the AWS tools would use it: `AWS_PROFILE`
+/// names a profile neither file has, or the profile gets its keys in a way baros does not read.
+/// Either way the keys of the machine would be used instead, under a principal nobody chose.
+pub(super) fn check_profile() -> Result<()> {
+    let name = profile();
+    let found = [Aws::Config, Aws::Credentials].map(|file| section(file, &section_name(file)));
+    if name != "default" && found.iter().all(Option::is_none) {
+        bail!(
+            "AWS_PROFILE is {name}, but neither ~/.aws/config nor ~/.aws/credentials has that profile"
+        );
+    }
+    let mut settings = found.iter().flatten().flatten();
+    if let Some((key, _)) = settings.find(|(k, _)| UNREAD.contains(&k.as_str())) {
+        bail!(
+            "the profile {name} uses {key}, which baros does not read yet; set credential_process = aws configure export-credentials --profile {name} --format process in a profile of its own"
+        );
+    }
+    Ok(())
+}
+
 /// A value of the active profile (`AWS_PROFILE`, or `default`) in one of the AWS tools' INI
-/// files. The config file names sections `[profile name]`, the credentials file `[name]`.
+/// files.
 pub(super) fn profile_value(file: Aws, key: &str) -> Option<String> {
+    section_value(file, &section_name(file), key)
+}
+
+/// The config file names sections `[profile name]`, the credentials file `[name]`, and both
+/// name the default profile `[default]`.
+fn section_name(file: Aws) -> String {
     let profile = profile();
-    let section = match file {
+    match file {
         Aws::Config if profile != "default" => format!("profile {profile}"),
         _ => profile,
-    };
-    section_value(file, &section, key)
+    }
 }
 
 /// A value in a named section of one of the AWS tools' INI files.
-pub(super) fn section_value(file: Aws, section: &str, key: &str) -> Option<String> {
-    let (variable, name) = match file {
+pub(super) fn section_value(file: Aws, name: &str, key: &str) -> Option<String> {
+    let (_, value) = section(file, name)?.into_iter().find(|(k, _)| k == key)?;
+    Some(value).filter(|v| !v.is_empty())
+}
+
+/// The `key = value` lines of a section in one of the AWS tools' INI files, or `None` when the
+/// file or the section does not exist.
+fn section(file: Aws, name: &str) -> Option<Vec<(String, String)>> {
+    let (variable, default) = match file {
         Aws::Config => ("AWS_CONFIG_FILE", "config"),
         Aws::Credentials => ("AWS_SHARED_CREDENTIALS_FILE", "credentials"),
     };
     let path = env(variable)
         .map(PathBuf::from)
-        .or_else(|| aws_dir().map(|dir| dir.join(name)))?;
+        .or_else(|| aws_dir().map(|dir| dir.join(default)))?;
     let text = std::fs::read_to_string(path).ok()?;
-    let mut current = String::new();
+    let mut found: Option<Vec<(String, String)>> = None;
+    let mut inside = false;
     for line in text.lines().map(str::trim) {
         if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            current = header.trim().to_owned();
-        } else if current == section
-            && let Some((k, v)) = line.split_once('=')
-            && k.trim() == key
+            inside = header.trim() == name;
+            if inside && found.is_none() {
+                found = Some(Vec::new());
+            }
+        } else if inside
+            && let Some(pairs) = found.as_mut()
+            && let Some((key, value)) = line.split_once('=')
         {
-            return Some(v.trim().to_owned()).filter(|v| !v.is_empty());
+            pairs.push((key.trim().to_owned(), value.trim().to_owned()));
         }
     }
-    None
+    found
 }
 
 /// `~/.aws`, where the AWS tools keep their files.
