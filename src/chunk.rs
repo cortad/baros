@@ -95,10 +95,21 @@ pub fn split(mut reader: impl Read, mut sink: impl FnMut(&[u8]) -> Result<()>) -
 /// whose list would pass [`MAX_OBJECT`], several hundred GiB, is refused, since no remote would
 /// give the list back.
 pub fn digest(reader: impl Read, mut put: impl FnMut(&Id, &[u8]) -> Result<()>) -> Result<FileRef> {
+    digest_at(reader, |id, bytes, _| put(id, bytes))
+}
+
+/// Like [`digest`], also handing `put` the offset in the file of each chunk, and `None` with the
+/// list.
+pub fn digest_at(
+    reader: impl Read,
+    mut put: impl FnMut(&Id, &[u8], Option<u64>) -> Result<()>,
+) -> Result<FileRef> {
     let mut chunks = Vec::new();
+    let mut at = 0;
     let size = split(reader, |chunk| {
         let id = Id::of(chunk);
-        put(&id, chunk)?;
+        put(&id, chunk, Some(at))?;
+        at += chunk.len() as u64;
         chunks.push((id, chunk.len() as u64));
         Ok(())
     })?;
@@ -117,7 +128,7 @@ pub fn digest(reader: impl Read, mut put: impl FnMut(&Id, &[u8]) -> Result<()>) 
         );
     }
     let id = Id::of(&list);
-    put(&id, &list)?;
+    put(&id, &list, None)?;
     Ok(FileRef {
         kind: Kind::List,
         id,

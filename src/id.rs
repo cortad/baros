@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io;
 
 /// The BLAKE3 digest that names a stored object.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -11,6 +12,13 @@ impl Id {
         Id(*blake3::hash(bytes).as_bytes())
     }
 
+    /// The id of everything `reader` yields, hashed as it is read.
+    pub fn of_reader(reader: impl io::Read) -> io::Result<Id> {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update_reader(reader)?;
+        Ok(Id(*hasher.finalize().as_bytes()))
+    }
+
     pub fn parse(hex: &str) -> Option<Id> {
         if hex.len() != Self::HEX_LEN {
             return None;
@@ -20,6 +28,14 @@ impl Id {
             *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
         }
         Some(Id(bytes))
+    }
+
+    pub fn from_bytes(bytes: [u8; 32]) -> Id {
+        Id(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
     }
 
     pub fn short(&self) -> String {
@@ -64,6 +80,7 @@ mod tests {
         let id = Id::of(b"weights");
         assert_eq!(Id::parse(&id.to_string()), Some(id));
         assert_eq!(id.to_string(), blake3::hash(b"weights").to_hex().as_str());
+        assert_eq!(Id::of_reader(&b"weights"[..]).unwrap(), id);
     }
 
     #[test]

@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Mutex;
@@ -29,6 +30,24 @@ pub fn temp_file(dir: &Path) -> io::Result<(File, PathBuf)> {
     }
 }
 
+/// Opens a file to read, refusing anything but a regular file: a symlink to a device or a FIFO in
+/// a repository from elsewhere would otherwise make a read run forever or block.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let not_a_file = || io::Error::new(io::ErrorKind::InvalidInput, "it is not a regular file");
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP) => not_a_file(),
+            _ => e,
+        })?;
+    if !file.metadata()?.is_file() {
+        return Err(not_a_file());
+    }
+    Ok(file)
+}
+
 /// Every file below `root.join(prefix)`, as paths relative to `root` in sorted order, leaving out
 /// the temporary files of writers that have not renamed theirs into place yet. A prefix that does
 /// not exist holds nothing.
@@ -36,30 +55,85 @@ pub fn files_below(root: &Path, prefix: &str) -> io::Result<Vec<String>> {
     let mut out = Vec::new();
     let mut pending = vec![root.join(prefix)];
     while let Some(dir) = pending.pop() {
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
-        };
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_dir() {
-                pending.push(path);
-            } else if let Some(name) = path.strip_prefix(root).ok().and_then(|p| p.to_str())
-                && !name.contains(TEMP_PREFIX)
-            {
-                out.push(name.to_owned());
-            }
-        }
+        list_dir(root, &dir, &mut out, &mut pending)?;
     }
     out.sort();
     Ok(out)
 }
 
+/// Like [`files_below`], going on past each directory that cannot be listed and returning it
+/// with the error.
+pub fn lenient_files_below(root: &Path, prefix: &str) -> (Vec<String>, Vec<(PathBuf, io::Error)>) {
+    let (mut out, mut failed) = (Vec::new(), Vec::new());
+    let mut pending = vec![root.join(prefix)];
+    while let Some(dir) = pending.pop() {
+        if let Err(e) = list_dir(root, &dir, &mut out, &mut pending) {
+            failed.push((dir, e));
+        }
+    }
+    out.sort();
+    (out, failed)
+}
+
+/// Adds the files in `dir` to `files`, relative to `root`, and its directories to `dirs`.
+fn list_dir(
+    root: &Path,
+    dir: &Path,
+    files: &mut Vec<String>,
+    dirs: &mut Vec<PathBuf>,
+) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            dirs.push(path);
+        } else if let Some(name) = path.strip_prefix(root).ok().and_then(|p| p.to_str())
+            && !name.contains(TEMP_PREFIX)
+        {
+            files.push(name.to_owned());
+        }
+    }
+    Ok(())
+}
+
 /// Replaces `target` with `bytes` so that readers see either the old file or the whole new one.
 /// `durable` also waits until the bytes and the rename have reached the disk.
 pub fn write_atomic(target: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
+    write_then(target, bytes, durable, |tmp| fs::rename(tmp, target))
+}
+
+/// Creates `target` with `bytes`, whole or not at all, and leaves it as it is when it already
+/// exists. Creates missing parent directories first. Nothing waits for the disk.
+pub fn create_atomic_in(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    let create = || {
+        write_then(target, bytes, false, |tmp| {
+            match fs::hard_link(tmp, target) {
+                Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
+                _ => fs::remove_file(tmp),
+            }
+        })
+    };
+    match create() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            fs::create_dir_all(target.parent().unwrap_or(Path::new(".")))?;
+            create()
+        }
+        created => created,
+    }
+}
+
+/// Writes `bytes` to a temporary file beside `target`, then hands its path to `place`.
+fn write_then(
+    target: &Path,
+    bytes: &[u8],
+    durable: bool,
+    place: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = target.parent().unwrap_or(Path::new("."));
     let (mut file, tmp) = temp_file(dir)?;
     let written = file
@@ -72,7 +146,7 @@ pub fn write_atomic(target: &Path, bytes: &[u8], durable: bool) -> io::Result<()
                 Ok(())
             }
         })
-        .and_then(|()| fs::rename(&tmp, target));
+        .and_then(|()| place(&tmp));
     if written.is_err() {
         let _ = fs::remove_file(&tmp);
     }

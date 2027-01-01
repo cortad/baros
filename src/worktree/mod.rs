@@ -50,17 +50,35 @@ fn hash(repo: &Repo, path: &str) -> Result<FileRef> {
     chunk::digest(file, |_, _| Ok(()))
 }
 
+/// Whether a new version of a large file may be stored as deltas against the one before: yes
+/// unless `core.deltas` is `false`.
+fn deltas(repo: &Repo) -> Result<bool> {
+    match repo.config()?.get("core.deltas") {
+        None | Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(other) => bail!("core.deltas is true or false, not {other:?}"),
+    }
+}
+
 /// Chunks and stores a file, refusing it if it changed while it was read: a checkpoint that
 /// a trainer is still writing would otherwise be committed torn. Its path must be one that a
-/// tree can hold and every checkout can write back.
-fn store(repo: &Repo, path: &str, before: &Metadata) -> Result<FileRef> {
+/// tree can hold and every checkout can write back. The chunks of a large file may be kept as
+/// deltas against `was`, its previous version, when the store holds it.
+fn store(repo: &Repo, path: &str, before: &Metadata, was: Option<FileRef>) -> Result<FileRef> {
     for part in path.split('/') {
         check_name(part).with_context(|| format!("cannot track {}", crate::output::clean(path)))?;
     }
     let mut file =
         File::open(repo.root.join(path)).with_context(|| format!("cannot read {path}"))?;
-    let content = chunk::digest(&mut file, |id, bytes| repo.store.insert(id, bytes))
-        .with_context(|| format!("cannot store {path}"))?;
+    let large = |size: u64| size >= chunk::MIN_SIZE as u64;
+    let mut previous = was
+        .filter(|was| large(was.size) && large(before.len()))
+        .and_then(|was| repo.store.previous(was).ok());
+    let content = chunk::digest_at(&mut file, |id, bytes, at| match (at, &mut previous) {
+        (Some(at), Some(previous)) => repo.store.insert_against(id, bytes, at, previous),
+        _ => repo.store.insert(id, bytes),
+    })
+    .with_context(|| format!("cannot store {path}"))?;
     let (was, now) = (Stat::of(before), Stat::of(&file.metadata()?));
     if (was.size, was.mtime, was.ctime) != (now.size, now.mtime, now.ctime)
         || content.size != now.size
@@ -73,17 +91,24 @@ fn store(repo: &Repo, path: &str, before: &Metadata) -> Result<FileRef> {
 /// Stores the files under `specs` as they are on disk, tracked or not, without touching the
 /// index: the outputs a run was asked to keep.
 pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
-    let found = scan::scan(repo, &Index::load(repo)?, specs)?;
+    let index = Index::load(repo)?;
+    let found = scan::scan(repo, &index, specs)?;
     if found.is_empty() {
         bail!(
             "none of the outputs {} exist",
             crate::output::clean(&specs.join(", "))
         );
     }
+    let deltas = deltas(repo)?;
     let files: Vec<(&String, &Metadata)> = found.iter().collect();
     let leaves = pool::map(pool::cores(), &files, |&(path, meta)| -> Result<Leaf> {
+        let was = index
+            .entries
+            .get(path)
+            .map(|e| e.leaf.content)
+            .filter(|_| deltas);
         Ok(Leaf {
-            content: store(repo, path, meta)?,
+            content: store(repo, path, meta, was)?,
             exec: is_exec(meta),
         })
     });
@@ -98,14 +123,17 @@ pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
 /// what a run actually ran on. Files the index does not know stay out, as they would from a
 /// commit. Changed files are stored, so the run can point at them.
 pub fn current(repo: &Repo) -> Result<Snapshot> {
-    current_with(repo, |path, meta| store(repo, path, meta))
+    let deltas = deltas(repo)?;
+    current_with(repo, |path, meta, was| {
+        store(repo, path, meta, deltas.then_some(was))
+    })
 }
 
 /// Like [`current`], for looking only: changed files are hashed and nothing is stored. The
 /// chunk lists of the ones that span several chunks come back beside the snapshot.
 pub fn current_unstored(repo: &Repo) -> Result<(Snapshot, Lists)> {
     let lists = Mutex::new(Lists::new());
-    let snapshot = current_with(repo, |path, _| {
+    let snapshot = current_with(repo, |path, _, _| {
         let file =
             File::open(repo.root.join(path)).with_context(|| format!("cannot read {path}"))?;
         let mut pieces = Vec::new();
@@ -130,7 +158,7 @@ pub fn current_unstored(repo: &Repo) -> Result<(Snapshot, Lists)> {
 
 fn current_with(
     repo: &Repo,
-    digest: impl Fn(&str, &Metadata) -> Result<FileRef> + Sync,
+    digest: impl Fn(&str, &Metadata, FileRef) -> Result<FileRef> + Sync,
 ) -> Result<Snapshot> {
     let _tree = repo.lock_worktree()?;
     let index = Index::load(repo)?;
@@ -146,7 +174,7 @@ fn current_with(
             return Ok(entry.leaf);
         }
         Ok(Leaf {
-            content: digest(path, meta)?,
+            content: digest(path, meta, entry.leaf.content)?,
             exec: is_exec(meta),
         })
     });

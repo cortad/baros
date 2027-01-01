@@ -2,6 +2,7 @@ mod branches;
 mod config;
 mod experiments;
 mod files;
+mod fsck;
 mod history;
 mod remotes;
 mod worktrees;
@@ -99,6 +100,7 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             prefer,
         } => remotes::pull(&open()?, remote.as_deref(), branch.as_deref(), prefer)?,
         Command::Clone { url, path } => remotes::clone(&cwd, &url, path.as_deref())?,
+        Command::Fsck { full } => fsck::fsck(&open()?, full)?,
     }
     Ok(ExitCode::SUCCESS)
 }

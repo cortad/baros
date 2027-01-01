@@ -238,6 +238,12 @@ pub enum Command {
         /// Where to put the copy; named after the remote when left out
         path: Option<PathBuf>,
     },
+    /// Check that every object the refs and the index reach is here and intact
+    Fsck {
+        /// Count the chunks a fetch left on the remote as missing
+        #[arg(long)]
+        full: bool,
+    },
 }
 
 #[derive(Subcommand)]
