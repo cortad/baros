@@ -205,6 +205,8 @@ pub enum Command {
     Pull {
         /// The remote; origin, or the only one, when left out
         remote: Option<String>,
+        /// The remote's branch to bring in; the current branch's name when left out
+        branch: Option<String>,
         /// Which version to keep of a file both sides changed
         #[arg(long, value_enum)]
         prefer: Option<Side>,
