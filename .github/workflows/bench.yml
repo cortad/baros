@@ -6,6 +6,9 @@ on:
       megabytes:
         description: Size of the checkpoint in MiB
         default: "1024"
+      workload-megabytes:
+        description: Size of the base model and the dataset in the workloads, in MiB
+        default: "256"
 
 permissions:
   contents: read
@@ -13,7 +16,7 @@ permissions:
 jobs:
   bench:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,6 +35,7 @@ jobs:
           {
             echo "$(nproc) CPUs, $(lscpu | sed -n 's/^Model name: *//p'), $(free -g | awk '/^Mem:/ {print $2}') GiB of memory"
             echo "$(git --version), $(git lfs version | cut -d' ' -f1), DVC $(dvc --version)"
+            echo "$(df -h --output=avail "$RUNNER_TEMP" | tail -1 | tr -d ' ') free on the disk the benchmarks use"
             echo
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run
@@ -39,3 +43,10 @@ jobs:
           BAROS_BENCH_MB: ${{ inputs.megabytes }}
         shell: bash
         run: cargo bench --locked --bench commands | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run the workloads
+        env:
+          BAROS_WORKLOAD_MB: ${{ inputs.workload-megabytes }}
+        shell: bash
+        run: |
+          echo >> "$GITHUB_STEP_SUMMARY"
+          cargo bench --locked --bench workloads | tee -a "$GITHUB_STEP_SUMMARY"
