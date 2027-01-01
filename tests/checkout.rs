@@ -5,6 +5,34 @@ use std::fs;
 use common::*;
 
 #[test]
+fn several_large_files_and_small_ones_check_out_together() {
+    let r = repo();
+    let write = |seed: u64| {
+        for (i, name) in ["a.bin", "b.bin", "c.bin"].iter().enumerate() {
+            fs::write(
+                r.root.join(name),
+                noise(3 << 20, seed * 10 + i as u64 * 1000),
+            )
+            .unwrap();
+        }
+        fs::write(r.root.join("notes.txt"), format!("{seed}\n")).unwrap();
+        ok(&r.root, &["add", "."]);
+        ok(&r.root, &["commit", "-m", &format!("Version {seed}")]);
+    };
+    write(1);
+    write(2);
+    ok(&r.root, &["checkout", "HEAD~1"]);
+    for (i, name) in ["a.bin", "b.bin", "c.bin"].iter().enumerate() {
+        assert_eq!(
+            fs::read(r.root.join(name)).unwrap(),
+            noise(3 << 20, 10 + i as u64 * 1000)
+        );
+    }
+    assert_eq!(fs::read_to_string(r.root.join("notes.txt")).unwrap(), "1\n");
+    assert!(ok(&r.root, &["status", "-s"]).is_empty());
+}
+
+#[test]
 fn a_different_untracked_file_is_not_overwritten() {
     let r = repo();
     fs::write(r.root.join("config.yaml"), "lr: 1\n").unwrap();
