@@ -187,10 +187,7 @@ fn clash(key: &str, how: &str, other: &str, other_here: bool) -> String {
 }
 
 /// The remote and the two branch names, when `key` and `other` track branches of one remote.
-fn branches_of_one_remote<'a>(
-    key: &'a str,
-    other: &'a str,
-) -> Option<(&'a str, &'a str, &'a str)> {
+fn branches_of_one_remote<'a>(key: &'a str, other: &'a str) -> Option<(&'a str, &'a str, &'a str)> {
     let (remote, branch) = key.strip_prefix("refs/remotes/")?.split_once('/')?;
     let theirs = other
         .strip_prefix("refs/remotes/")?

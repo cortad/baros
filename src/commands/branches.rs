@@ -96,8 +96,7 @@ pub fn checkout(repo: &Repo, rev: &str, local: Local) -> Result<()> {
         Head::Branch(current) if rev == "HEAD" => current,
         _ => rev.to_owned(),
     };
-    if check_ref_name(&branch).is_ok()
-        && repo.read_ref(&format!("refs/heads/{branch}"))?.is_some()
+    if check_ref_name(&branch).is_ok() && repo.read_ref(&format!("refs/heads/{branch}"))?.is_some()
     {
         return switch(repo, &branch, false, local);
     }
