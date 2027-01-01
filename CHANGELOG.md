@@ -2,6 +2,26 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.2.0
+
+### Added
+
+- `baros worktree add | list | remove` gives each branch a working tree of its own on one repository, so several people or agents can train at once. The trees share objects, refs, runs, remotes and configuration; a branch is checked out in one tree at a time.
+- `baros runs --sort <metric>` ranks runs, smallest first or largest first with a leading `-`, and `-n 1` gives the best one.
+- `baros log -- <path>` follows one file or directory through the history.
+- `examples/agents/run.sh`: four agents train a small model at once, each in its own working tree, then the best run is merged into `main`.
+
+### Changed
+
+- `status` walks the working tree on every core and is faster across many files.
+- Stored objects are written to disk as soon as they are made.
+- A fetch drops a stale tracking ref that is in its way and says which ones it dropped.
+- Checking out `HEAD` keeps the branch.
+
+### Fixed
+
+- An object is decoded only from the encoding baros writes.
+
 ## 0.1.0
 
 ### Added
