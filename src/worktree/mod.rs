@@ -50,10 +50,20 @@ fn hash(repo: &Repo, path: &str) -> Result<FileRef> {
     chunk::digest(file, |_, _| Ok(()))
 }
 
+/// Whether a new version of a large file may be stored as deltas against the one before: yes
+/// unless `core.deltas` is `false`.
+fn deltas(repo: &Repo) -> Result<bool> {
+    match repo.config()?.get("core.deltas") {
+        None | Some("true") => Ok(true),
+        Some("false") => Ok(false),
+        Some(other) => bail!("core.deltas is true or false, not {other:?}"),
+    }
+}
+
 /// Chunks and stores a file, refusing it if it changed while it was read: a checkpoint that
 /// a trainer is still writing would otherwise be committed torn. Its path must be one that a
-/// tree can hold and every checkout can write back. The chunks of a large file whose previous
-/// version the store holds may be kept as deltas against it.
+/// tree can hold and every checkout can write back. The chunks of a large file may be kept as
+/// deltas against `was`, its previous version, when the store holds it.
 fn store(repo: &Repo, path: &str, before: &Metadata, was: Option<FileRef>) -> Result<FileRef> {
     for part in path.split('/') {
         check_name(part).with_context(|| format!("cannot track {}", crate::output::clean(path)))?;
@@ -89,9 +99,14 @@ pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
             crate::output::clean(&specs.join(", "))
         );
     }
+    let deltas = deltas(repo)?;
     let files: Vec<(&String, &Metadata)> = found.iter().collect();
     let leaves = pool::map(pool::cores(), &files, |&(path, meta)| -> Result<Leaf> {
-        let was = index.entries.get(path).map(|e| e.leaf.content);
+        let was = index
+            .entries
+            .get(path)
+            .map(|e| e.leaf.content)
+            .filter(|_| deltas);
         Ok(Leaf {
             content: store(repo, path, meta, was)?,
             exec: is_exec(meta),
@@ -108,7 +123,10 @@ pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
 /// what a run actually ran on. Files the index does not know stay out, as they would from a
 /// commit. Changed files are stored, so the run can point at them.
 pub fn current(repo: &Repo) -> Result<Snapshot> {
-    current_with(repo, |path, meta, was| store(repo, path, meta, Some(was)))
+    let deltas = deltas(repo)?;
+    current_with(repo, |path, meta, was| {
+        store(repo, path, meta, deltas.then_some(was))
+    })
 }
 
 /// Like [`current`], for looking only: changed files are hashed and nothing is stored. The

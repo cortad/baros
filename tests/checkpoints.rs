@@ -52,6 +52,26 @@ fn a_checkpoint_series_is_stored_as_deltas_and_every_version_checks_out() {
 }
 
 #[test]
+fn core_deltas_false_stores_every_version_whole() {
+    let r = repo();
+    ok(&r.root, &["config", "core.deltas", "false"]);
+    for version in 0..3 {
+        fs::write(r.root.join("model.safetensors"), checkpoint(version)).unwrap();
+        ok(&r.root, &["add", "model.safetensors"]);
+        ok(&r.root, &["commit", "-m", &format!("Step {version}")]);
+    }
+    assert_eq!(deltas(&r.root.join(".baros/objects")), 0);
+
+    ok(&r.root, &["config", "core.deltas", "no"]);
+    fs::write(r.root.join("model.safetensors"), checkpoint(3)).unwrap();
+    let refused = fails(&r.root, &["add", "model.safetensors"]);
+    assert!(
+        refused.contains("core.deltas is true or false"),
+        "{refused}"
+    );
+}
+
+#[test]
 fn a_remote_gets_whole_objects_and_a_clone_checks_out_every_version() {
     let dir = tempfile::tempdir().unwrap();
     let (ana, shared) = (dir.path().join("ana"), dir.path().join("shared"));
