@@ -137,7 +137,8 @@ fn checkout_head_stays_on_the_branch() {
     ok(&r.root, &["add", "."]);
     ok(&r.root, &["commit", "-m", "One"]);
     fs::write(r.root.join("config.yaml"), "lr: 2\n").unwrap();
-    ok(&r.root, &["checkout", "--force", "HEAD"]);
+    let err = said(&r.root, &["checkout", "--force", "HEAD"]);
+    assert!(err.contains("main checked out again"), "{err}");
     assert_eq!(
         fs::read_to_string(r.root.join("config.yaml")).unwrap(),
         "lr: 1\n"

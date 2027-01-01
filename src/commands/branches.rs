@@ -75,8 +75,10 @@ pub fn switch(repo: &Repo, name: &str, create: bool, local: Local) -> Result<()>
             None => bail!("no branch named {name} (create it with -c)"),
         }
     };
+    let head = Head::Branch(name.to_owned());
+    let again = repo.head()? == head;
     let files = flatten(repo, &repo.commit(&target)?.tree)?;
-    place(repo, &files, &Head::Branch(name.to_owned()), local, || {
+    place(repo, &files, &head, local, || {
         if repo.read_ref(&full)? != Some(target) {
             bail!(
                 "{name} moved while switching; `baros switch --force {name}` checks out where it is now"
@@ -84,7 +86,11 @@ pub fn switch(repo: &Repo, name: &str, create: bool, local: Local) -> Result<()>
         }
         Ok(())
     })?;
-    eprintln!("switched to branch {name}");
+    if again {
+        eprintln!("{name} checked out again");
+    } else {
+        eprintln!("switched to branch {name}");
+    }
     Ok(())
 }
 
