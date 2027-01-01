@@ -353,6 +353,11 @@ fn a_branch_removed_from_the_remote_gives_way_to_one_inside_its_name() {
     ok(&ana, &["switch", "-c", "dev"]);
     ok(&ana, &["push"]);
     ok(&bo, &["fetch"]);
+    let dev = fs::read_to_string(bo.join(".baros/refs/remotes/origin/dev")).unwrap();
+    let gone = format!(
+        "dev: gone from origin, no longer tracked here (was at {})\n",
+        &dev[..10]
+    );
     fs::remove_file(std::path::Path::new(&shared).join("refs/heads/dev")).unwrap();
     ok(dir.path(), &["clone", &shared, "cara"]);
     let cara = dir.path().join("cara");
@@ -360,7 +365,10 @@ fn a_branch_removed_from_the_remote_gives_way_to_one_inside_its_name() {
     ok(&cara, &["push"]);
     let err = said(&bo, &["fetch"]);
     assert!(!err.contains("skipped"), "{err}");
+    assert!(err.contains(&gone), "{err}");
     assert!(bo.join(".baros/refs/remotes/origin/dev/x").is_file());
+    ok(&ana, &["switch", "main"]);
+    assert!(said(&ana, &["pull"]).contains(&gone));
 }
 
 /// Writes branch `to` straight into a directory remote, at the commit `from` points to.

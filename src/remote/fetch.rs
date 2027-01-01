@@ -7,14 +7,18 @@ use super::graph::{Node, TRANSFERS, children, object_key, parse_ref};
 use super::{Remote, missing_hint, named, open, url};
 use crate::history::reachable;
 use crate::id::Id;
-use crate::merge::{Merged, Side, current_branch, fast_forward, merge_into_head};
+use crate::merge::{Merged, Side, fast_forward, merge_into_head};
 use crate::object::{Kind, List, check_run_id};
 use crate::pool;
 use crate::repo::{Head, Repo, check_ref_name, clashes};
 use crate::snapshot::Snapshot;
 
 pub struct Fetched {
+    pub remote: String,
     pub branches: Vec<(String, Option<Id>, Id)>,
+    /// Branches the remote no longer lists whose tracking refs were in the way of this fetch and
+    /// are gone, each with the commit it last named, which nothing here records any more.
+    pub dropped: Vec<(String, Id)>,
     pub runs: usize,
     pub tags: usize,
     pub objects: usize,
@@ -101,7 +105,7 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
 
     repo.store.persist()?;
     let _lock = repo.lock()?;
-    drop_stale_tracking(repo, &name, &branches, &updates)?;
+    let dropped = drop_stale_tracking(repo, &name, &branches, &updates)?;
     let mut skipped: Vec<(String, String)> = Vec::new();
     let clashing = clashing(repo, &updates)?;
     for (key, id) in &updates {
@@ -120,7 +124,9 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
     let tracking = |branch: &str| format!("refs/remotes/{name}/{branch}");
     moved.retain(|(branch, _, _)| !skipped.iter().any(|(key, _)| *key == tracking(branch)));
     Ok(Fetched {
+        remote: name,
         branches: moved,
+        dropped,
         runs: runs.len(),
         tags: tags.len(),
         objects,
@@ -129,23 +135,26 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
 }
 
 /// Deletes each ref here that tracks a branch `remote` no longer lists and is in the way of a
-/// ref this fetch brings in, as `dev` is once the remote has only `dev/x`. Callers hold
-/// [`Repo::lock`].
+/// ref this fetch brings in, as `dev` is once the remote has only `dev/x`, returning each
+/// branch with the commit its ref named. Callers hold [`Repo::lock`].
 fn drop_stale_tracking(
     repo: &Repo,
     remote: &str,
     listed: &[String],
     updates: &[(String, Id)],
-) -> Result<()> {
+) -> Result<Vec<(String, Id)>> {
     let prefix = format!("refs/remotes/{remote}");
-    let listed: HashSet<String> = listed.iter().map(|b| format!("{prefix}/{b}")).collect();
-    for (key, _) in repo.refs(&prefix)? {
+    let listed: HashSet<&str> = listed.iter().map(String::as_str).collect();
+    let mut dropped = Vec::new();
+    for (key, id) in repo.refs(&prefix)? {
+        let branch = &key[prefix.len() + 1..];
         let in_the_way = updates.iter().any(|(incoming, _)| clashes(&key, incoming));
-        if in_the_way && !listed.contains(&key) {
+        if in_the_way && !listed.contains(branch) {
             repo.delete_ref(&key)?;
+            dropped.push((branch.to_owned(), id));
         }
     }
-    Ok(())
+    Ok(dropped)
 }
 
 /// The refs of a fetch that cannot be written beside the refs here, or beside each other, with
@@ -328,16 +337,17 @@ pub(super) fn download_chunks(repo: &Repo, mut missing: Vec<Id>) -> Result<()> {
     )
 }
 
-/// Fetches, then merges the remote's version of the current branch into it.
-pub fn pull(repo: &Repo, remote_name: Option<&str>, prefer: Option<Side>) -> Result<Merged> {
-    let name = named(repo, remote_name)?;
-    let branch = current_branch(repo)?;
+/// The second half of a pull: merges the remote's version of `branch`, which HEAD names, into
+/// it, as `fetched` left that version here.
+pub fn merge_fetched(
+    repo: &Repo,
+    fetched: &Fetched,
+    branch: &str,
+    prefer: Option<Side>,
+) -> Result<Merged> {
+    let name = &fetched.remote;
     let tracking = format!("refs/remotes/{name}/{branch}");
-    if let Some((_, why)) = fetch(repo, Some(&name))?
-        .skipped
-        .into_iter()
-        .find(|(key, _)| *key == tracking)
-    {
+    if let Some((_, why)) = fetched.skipped.iter().find(|(key, _)| *key == tracking) {
         bail!("cannot bring in {name}'s {branch}: {why}");
     }
     let theirs = repo.read_ref(&tracking)?.with_context(|| {
@@ -345,7 +355,7 @@ pub fn pull(repo: &Repo, remote_name: Option<&str>, prefer: Option<Side>) -> Res
     })?;
     merge_into_head(
         repo,
-        &branch,
+        branch,
         &theirs,
         &format!("Merge {name}/{branch} into {branch}"),
         prefer,
@@ -481,12 +491,13 @@ mod tests {
             .map(|key| (key.to_owned(), id))
             .to_vec();
         let listed = ["dev/x", "main", "Main"].map(str::to_owned);
-        drop_stale_tracking(&repo, "o", &listed, &updates).unwrap();
+        let dropped = drop_stale_tracking(&repo, "o", &listed, &updates).unwrap();
+        assert_eq!(dropped, [("dev".to_owned(), id)]);
         assert_eq!(repo.read_ref("refs/remotes/o/dev").unwrap(), None);
         assert_eq!(repo.read_ref("refs/remotes/o/old").unwrap(), Some(id));
         assert_eq!(repo.read_ref("refs/remotes/o/main").unwrap(), Some(id));
         let skipped: Vec<String> = clashing(&repo, &updates).unwrap().into_keys().collect();
         assert_eq!(skipped, ["refs/remotes/o/Main"]);
-        repo.write_ref("refs/remotes/o/dev/x", &id).unwrap();
+        assert!(repo.write_ref("refs/remotes/o/dev/x", &id).is_ok());
     }
 }

@@ -3,9 +3,9 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use crate::RemoteAction;
-use crate::merge::Side;
+use crate::merge::{Side, current_branch};
 use crate::output::{count, size};
-use crate::remote;
+use crate::remote::{self, Fetched};
 use crate::repo::{Repo, check_ref_name};
 
 use super::print_merged;
@@ -93,6 +93,7 @@ pub fn fetch(repo: &Repo, name: Option<&str>) -> Result<()> {
             None => eprintln!("{branch}: new at {}", after.short()),
         }
     }
+    print_dropped(&fetched);
     eprintln!(
         "received {}, {}, {}",
         count(fetched.objects, "object"),
@@ -105,9 +106,24 @@ pub fn fetch(repo: &Repo, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Fetches, then merges. What the fetch dropped is printed first, so a merge that stops still
+/// shows the commits those refs named.
 pub fn pull(repo: &Repo, name: Option<&str>, prefer: Option<Side>) -> Result<()> {
-    print_merged(remote::pull(repo, name, prefer)?);
+    let branch = current_branch(repo)?;
+    let fetched = remote::fetch(repo, name)?;
+    print_dropped(&fetched);
+    print_merged(remote::merge_fetched(repo, &fetched, &branch, prefer)?);
     Ok(())
+}
+
+fn print_dropped(fetched: &Fetched) {
+    for (branch, was) in &fetched.dropped {
+        eprintln!(
+            "{branch}: gone from {}, no longer tracked here (was at {})",
+            fetched.remote,
+            was.short()
+        );
+    }
 }
 
 pub fn clone(cwd: &Path, url: &str, path: Option<&Path>) -> Result<()> {
