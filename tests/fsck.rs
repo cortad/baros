@@ -51,6 +51,65 @@ fn weights_chunk(root: &Path, n: usize) -> String {
     line.split(' ').next().unwrap().to_owned()
 }
 
+/// Two versions of a 3 MiB checkpoint of fp32 weights committed at one path, so the chunks of
+/// the second are kept as deltas against the first.
+fn checkpoint_series() -> Repo {
+    let r = repo();
+    for version in 0..2u8 {
+        let weights: Vec<u8> = (0..3 << 18)
+            .flat_map(|i| {
+                let x = i as f32;
+                let w = (x * 0.618).sin() * 0.05 + f32::from(version) * (x * 1.7).cos() * 2e-4;
+                w.to_le_bytes()
+            })
+            .collect();
+        fs::write(r.root.join("model.bin"), weights).unwrap();
+        ok(&r.root, &["add", "model.bin"]);
+        ok(&r.root, &["commit", "-m", &format!("Step {version}")]);
+    }
+    r
+}
+
+/// The ids of the chunks kept as deltas.
+fn deltas(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    for dir in fs::read_dir(root.join(".baros/objects")).unwrap() {
+        let dir = dir.unwrap().path();
+        for file in fs::read_dir(&dir).unwrap() {
+            let name = file.unwrap().file_name().into_string().unwrap();
+            if let Some(rest) = name.strip_suffix(".delta") {
+                let fan = dir.file_name().unwrap().to_str().unwrap();
+                out.push(format!("{fan}{rest}"));
+            }
+        }
+    }
+    out
+}
+
+/// The chunks of `name` in the commit before the one main names.
+fn chunks_before_main(root: &Path, name: &str) -> Vec<String> {
+    let commit = fs::read_to_string(object(root, &main_commit(root))).unwrap();
+    let parent = commit
+        .lines()
+        .find_map(|l| l.strip_prefix("parent "))
+        .unwrap();
+    let commit = fs::read_to_string(object(root, parent)).unwrap();
+    let tree = commit
+        .lines()
+        .find_map(|l| l.strip_prefix("tree "))
+        .unwrap();
+    let tree = fs::read_to_string(object(root, tree)).unwrap();
+    let entry = tree
+        .lines()
+        .find(|l| l.ends_with(&format!(" {name}")))
+        .unwrap();
+    let list = fs::read_to_string(object(root, entry.split(' ').nth(2).unwrap())).unwrap();
+    list.lines()
+        .skip(1)
+        .map(|l| l.split(' ').next().unwrap().to_owned())
+        .collect()
+}
+
 /// What fsck prints about a repository it finds damaged.
 fn damage(root: &Path, args: &[&str]) -> String {
     let out = baros(root, args);
@@ -114,6 +173,68 @@ fn a_chunk_that_is_no_regular_file_is_not_read() {
     let out = damage(&r.root, &["fsck"]);
     let refused = " cannot be read: it is not a regular file";
     assert_eq!(out.matches(refused).count(), 2, "{out}");
+}
+
+#[test]
+fn chunks_kept_as_deltas_are_decoded_and_checked() {
+    let r = checkpoint_series();
+    assert!(!deltas(&r.root).is_empty());
+    let out = ok(&r.root, &["fsck"]);
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.contains("6.0 MiB of file contents"), "{out}");
+}
+
+#[test]
+fn a_delta_whose_base_is_gone_does_not_decode() {
+    let r = checkpoint_series();
+    let kept = deltas(&r.root);
+    for chunk in chunks_before_main(&r.root, "model.bin") {
+        fs::remove_file(object(&r.root, &chunk)).unwrap();
+    }
+    let out = damage(&r.root, &["fsck"]);
+    for chunk in &kept {
+        assert!(
+            out.contains(&format!(
+                "refs/heads/main: model.bin: chunk {chunk} does not decode: "
+            )),
+            "{out}"
+        );
+    }
+}
+
+#[test]
+fn a_flipped_byte_in_a_delta_is_reported() {
+    let r = checkpoint_series();
+    let chunk = deltas(&r.root).remove(0);
+    let mut path = object(&r.root, &chunk).into_os_string();
+    path.push(".delta");
+    let mut frame = fs::read(&path).unwrap();
+    let last = frame.len() - 1;
+    frame[last] ^= 1;
+    fs::write(&path, frame).unwrap();
+    let out = damage(&r.root, &["fsck"]);
+    assert!(
+        out.contains(&format!(
+            "refs/heads/main: model.bin: chunk {chunk} does not decode: object {chunk} is corrupt"
+        )),
+        "{out}"
+    );
+    assert_eq!(out.lines().count(), 2, "{out}");
+}
+
+#[test]
+fn a_delta_base_that_is_no_regular_file_is_not_read() {
+    let r = checkpoint_series();
+    let base = object(&r.root, &chunks_before_main(&r.root, "model.bin")[0]);
+    fs::remove_file(&base).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&base).status();
+    assert!(made.unwrap().success());
+    let out = damage(&r.root, &["fsck"]);
+    assert!(
+        out.contains(" cannot be read: it is not a regular file"),
+        "{out}"
+    );
+    assert!(out.contains(" does not decode: "), "{out}");
 }
 
 #[test]

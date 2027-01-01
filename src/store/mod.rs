@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Read};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::delta::{self, Base, Frame};
-use crate::fs::{Pending, create_atomic_in, write_atomic_in};
+use crate::fs::{Pending, create_atomic_in, open_regular, write_atomic_in};
 use crate::id::Id;
 use crate::object::{Kind, List, MAX_OBJECT};
 
@@ -51,7 +51,8 @@ impl Store {
         self.objects.join(&hex[..2]).join(&hex[2..])
     }
 
-    fn delta_path(&self, id: &Id) -> PathBuf {
+    /// Where the delta form of an object is kept.
+    pub fn delta_path(&self, id: &Id) -> PathBuf {
         let mut path = self.path(id).into_os_string();
         path.push(DELTA_SUFFIX);
         path.into()
@@ -70,7 +71,8 @@ impl Store {
         fs::metadata(self.path(id)).ok().map(|m| m.len())
     }
 
-    fn has_delta(&self, id: &Id) -> bool {
+    /// Whether a delta form of the object is here, at least as long as a delta's header.
+    pub fn has_delta(&self, id: &Id) -> bool {
         fs::metadata(self.delta_path(id)).is_ok_and(|m| m.len() >= delta::HEADER_LEN as u64)
     }
 
@@ -90,21 +92,26 @@ impl Store {
     /// Reads an object, decoding at most `budget` deltas on the way and taking them off it.
     fn read_within(&self, id: &Id, buf: &mut Vec<u8>, budget: &mut u32) -> Result<()> {
         buf.clear();
-        match File::open(self.path(id)).and_then(|mut f| f.read_to_end(buf)) {
+        match open_regular(&self.path(id)).and_then(|mut f| f.read_to_end(buf)) {
             Ok(0) if *id != Id::of(b"") && self.has_delta(id) => self.decode(id, buf, budget)?,
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => self.decode(id, buf, budget)?,
             Err(e) => return Err(e).with_context(|| format!("cannot read object {id}")),
         }
-        if Id::of(buf) != *id {
-            bail!("object {id} is corrupt: its bytes no longer match its hash");
-        }
-        Ok(())
+        check(id, buf)
+    }
+
+    /// Decodes `frame`, the delta form of object `id`, and checks the result against the id.
+    pub fn read_frame(&self, id: &Id, frame: &[u8]) -> Result<Vec<u8>> {
+        let (mut buf, mut budget) = (Vec::new(), MAX_DECODES);
+        self.apply(id, frame, &mut buf, &mut budget)?;
+        check(id, &buf)?;
+        Ok(buf)
     }
 
     fn decode(&self, id: &Id, buf: &mut Vec<u8>, budget: &mut u32) -> Result<()> {
         let mut frame = Vec::new();
-        match File::open(self.delta_path(id))
+        match open_regular(&self.delta_path(id))
             .and_then(|f| f.take(MAX_OBJECT).read_to_end(&mut frame))
         {
             Ok(_) => {}
@@ -113,8 +120,13 @@ impl Store {
             }
             Err(e) => return Err(e).with_context(|| format!("cannot read object {id}")),
         }
+        self.apply(id, &frame, buf, budget)
+    }
+
+    /// Decodes the delta form of object `id` into `buf`, reading its base within `budget`.
+    fn apply(&self, id: &Id, frame: &[u8], buf: &mut Vec<u8>, budget: &mut u32) -> Result<()> {
         let corrupt = || format!("object {id} is corrupt");
-        let frame = Frame::parse(&frame).with_context(corrupt)?;
+        let frame = Frame::parse(frame).with_context(corrupt)?;
         *budget = budget
             .checked_sub(1)
             .with_context(|| format!("object {id} takes more than {MAX_DECODES} deltas to read"))?;
@@ -245,6 +257,13 @@ fn spans(
             let from = at.saturating_sub(start) as usize;
             (id, from..(end - start).min(n) as usize)
         })
+}
+
+fn check(id: &Id, bytes: &[u8]) -> Result<()> {
+    if Id::of(bytes) != *id {
+        bail!("object {id} is corrupt: its bytes no longer match its hash");
+    }
+    Ok(())
 }
 
 /// Whether `frame` decodes to the chunk `id` against `base`.

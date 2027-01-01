@@ -759,9 +759,11 @@ that names them.
 `baros fsck` checks a whole repository. It reads every object that a
 detached `HEAD`, a branch, tag, run, or remote-tracking branch reaches,
 and every object the index names, and checks each one against its hash
-once, using every core. It prints each problem with the reference that
-reaches it and the file it belongs to, and exits with a non-zero status
-if it finds one.
+once, using every core. A chunk kept as a delta is decoded against its
+base, whose chunks are read and checked too, even when the version they
+belong to was only added and never committed. It prints each problem
+with the reference that reaches it and the file it belongs to, and
+exits with a non-zero status if it finds one.
 
 Plain `baros fsck` does not ask the remote. A chunk that is not stored
 here is reported on its own line, and not as a problem, only when a

@@ -8,11 +8,11 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, Read};
 use std::iter;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use anyhow::Result;
 
+use crate::fs::open_regular;
 use crate::id::Id;
 use crate::object::{Commit, FileRef, Kind, List, MAX_OBJECT, Run, Tree};
 use crate::pool;
@@ -266,9 +266,11 @@ fn links(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Link, String)>, Damage
 /// Reads a structured object and checks its hash. None is larger than [`MAX_OBJECT`], so one
 /// byte more than that is enough to tell a file is not the object it is named after.
 fn read(repo: &Repo, id: &Id) -> Result<Vec<u8>, Damage> {
+    let Some(file) = open_whole(repo, id)? else {
+        return from_delta(repo, id);
+    };
     let mut bytes = Vec::new();
-    open(&repo.store.path(id))?
-        .take(MAX_OBJECT + 1)
+    file.take(MAX_OBJECT + 1)
         .read_to_end(&mut bytes)
         .map_err(damage)?;
     if Id::of(&bytes) != *id {
@@ -279,29 +281,45 @@ fn read(repo: &Repo, id: &Id) -> Result<Vec<u8>, Damage> {
 
 /// Hashes a chunk up to one byte past the length its list gives, which tells a longer file apart.
 fn check_chunk(repo: &Repo, id: &Id, len: u64) -> Result<(), Damage> {
-    let bounded = open(&repo.store.path(id))?.take(len.saturating_add(1));
-    if Id::of_reader(bounded).map_err(damage)? != *id {
+    let Some(file) = open_whole(repo, id)? else {
+        return from_delta(repo, id).map(drop);
+    };
+    if Id::of_reader(file.take(len.saturating_add(1))).map_err(damage)? != *id {
         return Err(Damage::Corrupt);
     }
     Ok(())
 }
 
-/// Opens a stored object, refusing anything but a regular file: a symlink to a device or a FIFO
-/// in a repository from elsewhere would otherwise make the walk read forever or block.
-fn open(path: &Path) -> Result<File, Damage> {
-    let not_a_file = || Damage::Unreadable("it is not a regular file".to_owned());
-    let file = File::options()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| match e.raw_os_error() {
-            Some(libc::ELOOP) => not_a_file(),
-            _ => damage(e),
-        })?;
-    if !file.metadata().map_err(damage)?.is_file() {
-        return Err(not_a_file());
+/// The whole form of a stored object, or `None` when the store reads its delta form instead:
+/// the whole file is absent, or empty beside a delta, as a crash before its bytes reached the
+/// disk leaves it.
+fn open_whole(repo: &Repo, id: &Id) -> Result<Option<File>, Damage> {
+    let file = match open(&repo.store.path(id)) {
+        Err(Damage::Missing) => return Ok(None),
+        file => file?,
+    };
+    let empty = file.metadata().map_err(damage)?.len() == 0;
+    if empty && *id != Id::of(b"") && repo.store.has_delta(id) {
+        return Ok(None);
     }
-    Ok(file)
+    Ok(Some(file))
+}
+
+/// Reads the delta form of an object and decodes it, which reads and checks the objects its
+/// base is made of as well.
+fn from_delta(repo: &Repo, id: &Id) -> Result<Vec<u8>, Damage> {
+    let mut frame = Vec::new();
+    open(&repo.store.delta_path(id))?
+        .take(MAX_OBJECT)
+        .read_to_end(&mut frame)
+        .map_err(damage)?;
+    repo.store
+        .read_frame(id, &frame)
+        .map_err(|e| Damage::Undecodable(format!("{e:#}")))
+}
+
+fn open(path: &Path) -> Result<File, Damage> {
+    open_regular(path).map_err(damage)
 }
 
 fn damage(e: io::Error) -> Damage {
