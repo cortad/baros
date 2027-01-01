@@ -23,6 +23,7 @@ region = us-east-1
 ";
 const LOGIN_UNREAD: &str = "the profile default uses login_session";
 const LOGIN_WAY_OUT: &str = "aws configure export-credentials --profile default";
+const SWITCH: &str = "and set AWS_PROFILE to that profile";
 const UNREAD: &str = "the profile checkpoints-readonly uses role_arn";
 const WAY_OUT: &str = "aws configure export-credentials --profile checkpoints-readonly";
 const ROLE_HINT: &str = "or run on an EC2 instance with a role";
@@ -81,6 +82,7 @@ fn an_aws_login_profile_is_refused_before_the_instance_role_is_tried() {
     let (said, asked) = refusal(&[("config", AWS_LOGIN)], &[]);
     assert!(said.contains(LOGIN_UNREAD), "{said}");
     assert!(said.contains(LOGIN_WAY_OUT), "{said}");
+    assert!(said.contains(SWITCH), "{said}");
     assert!(!asked);
 }
 

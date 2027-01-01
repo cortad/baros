@@ -86,7 +86,7 @@ pub(super) enum Aws {
     Credentials,
 }
 
-/// Profile settings that choose where the keys come from and that baros does not read yet.
+/// Profile settings that choose where the keys come from and that baros does not read.
 const UNREAD: [&str; 4] = [
     "role_arn",
     "credential_source",
@@ -112,7 +112,7 @@ pub(super) fn check_profile() -> Result<()> {
     let mut settings = found.iter().flatten().flatten();
     if let Some((key, _)) = settings.find(|(k, _)| UNREAD.contains(&k.as_str())) {
         bail!(
-            "the profile {name} uses {key}, which baros does not read yet; set credential_process = aws configure export-credentials --profile {name} --format process in a profile of its own"
+            "the profile {name} uses {key}, which baros does not read; set credential_process = aws configure export-credentials --profile {name} --format process in a profile of its own, and set AWS_PROFILE to that profile"
         );
     }
     Ok(())
