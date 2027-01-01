@@ -1,7 +1,7 @@
 //! A server on this machine that answers each connection with the next canned reply and hands
 //! back every request it got, with the request line and headers lowercased.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
