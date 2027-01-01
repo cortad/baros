@@ -45,6 +45,8 @@ fn runs_record_metrics_outcomes_and_outputs() {
             && show.contains("lr = 1e-3")
     );
 
+    let usage = fails(&r.root, &["compare", ids[0]]);
+    assert!(usage.contains("compare <run-or-rev>"), "{usage}");
     let compare = ok(&r.root, &["compare", ids[1], ids[0]]);
     assert!(compare.contains("lr") && compare.contains("1e-3") && compare.contains("exit 7"));
 

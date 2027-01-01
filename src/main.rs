@@ -183,7 +183,7 @@ enum Command {
     /// Compare runs or versions side by side: parameters, metrics and files
     Compare {
         /// Runs or revisions; the first is the baseline the others are measured against
-        #[arg(required = true, num_args = 2..)]
+        #[arg(required = true, num_args = 2.., value_name = "run-or-rev")]
         subjects: Vec<String>,
     },
     /// Merge a branch or version into the current branch, file by file
