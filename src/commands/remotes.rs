@@ -72,8 +72,12 @@ pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>) -> Result<()>
         Some((None, new)) => eprintln!("new branch at {}", new.short()),
         None => eprintln!("branch already up to date"),
     }
+    let already = match pushed.already {
+        0 => String::new(),
+        n => format!("; {} already on the remote", count(n, "object")),
+    };
     eprintln!(
-        "sent {} ({}), {}, {}",
+        "sent {} ({}), {}, {}{already}",
         count(pushed.objects, "object"),
         size(pushed.bytes),
         count(pushed.runs, "run"),

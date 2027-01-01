@@ -46,11 +46,7 @@ fn seeded(url: &str) -> (tempfile::TempDir, PathBuf) {
 }
 
 fn sent_objects(said: &str) -> usize {
-    said.lines()
-        .find_map(|l| l.strip_prefix("sent "))
-        .and_then(|l| l.split_whitespace().next())
-        .and_then(|n| n.parse().ok())
-        .unwrap_or_else(|| panic!("no count of sent objects in {said:?}"))
+    push_counts(said).0
 }
 
 #[test]
@@ -73,6 +69,19 @@ fn a_new_checkpoint_sends_only_what_changed() {
         fs::read(dir.path().join("bo/weights.bin")).unwrap(),
         weights
     );
+}
+
+#[test]
+fn a_push_run_again_skips_the_chunks_it_stored() {
+    let Some(url) = location("resume") else {
+        return;
+    };
+    let (dir, ana) = seeded(&url);
+    ok(dir.path(), &["clone", &url, "bo"]);
+    let said = push_again_after_refusal(&ana, &dir.path().join("bo"));
+    let (sent, already) = push_counts(&said);
+    assert!(sent <= 3, "sent {sent} objects again");
+    assert!(already >= 4, "found only {already} objects in the bucket");
 }
 
 /// Each agent commits a result and pushes until the push goes through, pulling after every

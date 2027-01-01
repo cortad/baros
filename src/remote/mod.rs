@@ -24,8 +24,9 @@ pub trait Remote: Sync {
     /// The bytes under `key`, or `None` when there are none.
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
     /// Stores an object. Object keys are hashes of their bytes, so a key that exists already
-    /// holds the same bytes and is left as it is.
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()>;
+    /// holds the same bytes and is left as it is. Returns whether the bytes were sent, which
+    /// they are not when the key exists already.
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool>;
     /// Whether `key` exists, without reading it.
     fn exists(&self, key: &str) -> Result<bool>;
     /// Every key that starts with `prefix`.

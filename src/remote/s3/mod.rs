@@ -176,16 +176,17 @@ impl Remote for Bucket {
         Ok(self.get_with_etag(key)?.map(|(bytes, _)| bytes))
     }
 
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool> {
         if bytes.len() >= LOOK_FIRST && self.exists(key)? {
-            return Ok(());
+            return Ok(false);
         }
         let absent = [("if-none-match", "*")];
         let reply = self.request(Method::Put, &self.url(Some(key), &[]), &absent, bytes)?;
         if reply.status == 412 {
-            return Ok(());
+            return Ok(reply.attempts > 1);
         }
-        check(&reply, &format!("write {key}"))
+        check(&reply, &format!("write {key}"))?;
+        Ok(true)
     }
 
     fn exists(&self, key: &str) -> Result<bool> {
