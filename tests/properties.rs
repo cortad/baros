@@ -68,7 +68,8 @@ proptest! {
             for c in rest {
                 prop_assert!((MIN_SIZE..=MAX_SIZE).contains(&c.len()), "a chunk of {}", c.len());
             }
-            prop_assert!(!last.is_empty() && last.len() <= MAX_SIZE);
+            // An empty file is one empty chunk.
+            prop_assert!((!last.is_empty() || len == 0) && last.len() <= MAX_SIZE);
         }
     }
 
