@@ -2,11 +2,15 @@ use std::collections::HashSet;
 
 use anyhow::{Context, Result, bail};
 
-use super::fetch::download_chunks;
+use super::fill::download_chunks;
 use super::graph::{Node, TRANSFERS, children, names, object_key, parse_ref};
+use super::withheld::{
+    Root, left_out, published_edits, refuse_reached, sent_edits, shared_runs, stayed_elsewhere,
+};
 use super::{Remote, missing_hint, named, open, url};
 use crate::history::{is_ancestor, reachable};
 use crate::id::Id;
+use crate::object::Run;
 use crate::pool;
 use crate::repo::{Head, Repo, check_ref_name, clashes};
 
@@ -21,15 +25,36 @@ pub struct Pushed {
     /// Chunks this repository had left on other remotes and the destination lacked, which were
     /// downloaded here first and are kept.
     pub brought: usize,
+    /// Each run sent without the content of some of its uncommitted edits that this repository
+    /// holds, with their paths.
+    pub kept: Vec<(String, Vec<String>)>,
+    /// A line for each run in this push whose edits stayed on another machine.
+    pub elsewhere: Vec<String>,
+    /// Each run named with `--with-edits`, with the paths of the edits this push sent.
+    pub shared: Vec<(String, Vec<String>)>,
+    /// The command that repeats this push: the remote it went to, and the branch when one was
+    /// named, so a hint to add `--with-edits` sends the edits where this push went.
+    pub again: String,
 }
 
 /// Sends a branch, with every run and tag the remote lacks. Objects go first and refs last, so
 /// a reader never finds a ref whose objects are not there yet. The branch moves only if the
-/// remote still holds what this repository last saw of it.
-pub fn push(repo: &Repo, remote_name: Option<&str>, branch: Option<&str>) -> Result<Pushed> {
+/// remote still holds what this repository last saw of it. The content of a run's uncommitted
+/// edits is sent only for the runs `share` names, whether or not the remote has them already.
+pub fn push(
+    repo: &Repo,
+    remote_name: Option<&str>,
+    branch: Option<&str>,
+    share: &[String],
+) -> Result<Pushed> {
+    let shared = shared_runs(repo, share)?;
     let name = named(repo, remote_name)?;
     let location = url(repo, &name)?;
     let remote = open(&location, missing_hint(&location))?;
+    let again = match branch {
+        Some(branch) => format!("baros push {name} {branch}"),
+        None => format!("baros push {name}"),
+    };
     let branch = match (branch, repo.head()?) {
         (Some(branch), _) => branch.to_owned(),
         (None, Head::Branch(branch)) => branch,
@@ -52,7 +77,14 @@ pub fn push(repo: &Repo, remote_name: Option<&str>, branch: Option<&str>) -> Res
     let mut known_absent = Vec::new();
     for tip in &tracking {
         let tree = [(repo.commit(tip)?.tree, Node::Tree)];
-        collect(repo, &tree, &HashSet::new(), &mut known, &mut known_absent)?;
+        collect(
+            repo,
+            &tree,
+            &HashSet::new(),
+            &HashSet::new(),
+            &mut known,
+            &mut known_absent,
+        )?;
     }
     known.extend(known_absent);
     known.extend(known_commits.iter().copied());
@@ -72,27 +104,42 @@ pub fn push(repo: &Repo, remote_name: Option<&str>, branch: Option<&str>) -> Res
         .filter(|(tag, _)| !remote_tags.contains(tag))
         .collect();
 
-    let mut roots = vec![(local, Node::Commit)];
-    roots.extend(runs.iter().map(|(_, id)| (*id, Node::Run)));
-    roots.extend(tags.iter().map(|(_, id)| (*id, Node::Commit)));
-    let mut send = HashSet::new();
-    let mut absent = Vec::new();
-    collect(repo, &roots, &known, &mut send, &mut absent)?;
-    absent.sort();
-    absent.dedup();
-    let there = pool::map(TRANSFERS, &absent, |id| remote.exists(&object_key(id)));
-    let mut lacking = Vec::new();
-    for (id, there) in absent.into_iter().zip(there) {
-        if !there? {
-            lacking.push(id);
+    let records: Vec<Run> = runs
+        .iter()
+        .map(|(run, _)| repo.run(run))
+        .collect::<Result<_>>()?;
+    let mut roots = vec![(Root::Branch(branch.clone()), local)];
+    roots.extend(tags.iter().map(|(tag, id)| (Root::Tag(tag.clone()), *id)));
+    for run in &records {
+        if let Some(version) = run.version {
+            roots.push((Root::Version(run.id.clone()), version));
         }
     }
-    let brought = lacking.len();
-    if !lacking.is_empty() {
-        download_chunks(repo, lacking.clone())
-            .with_context(|| format!("{name} lacks chunks this push needs"))?;
-        send.extend(lacking);
-    }
+    let unheld = refuse_reached(repo, remote.as_ref(), &roots, &known, &shared, &again)?;
+
+    let commits: Vec<(Id, Node)> = roots.iter().map(|(_, id)| (*id, Node::Commit)).collect();
+    let mut send = HashSet::new();
+    let mut absent = Vec::new();
+    collect(repo, &commits, &known, &unheld, &mut send, &mut absent)?;
+    let kept = collect_runs(
+        repo,
+        &runs,
+        &records,
+        &known,
+        &shared,
+        &mut send,
+        &mut absent,
+    )?;
+    let named: Vec<Run> = shared
+        .iter()
+        .filter(|run| remote_runs.contains(*run))
+        .map(|run| repo.run(run))
+        .collect::<Result<_>>()?;
+    let elsewhere = stayed_elsewhere(repo, remote.as_ref(), records.iter().chain(&named))?;
+    let earlier = published_edits(repo, remote.as_ref(), &named)?;
+    collect(repo, &earlier, &known, &unheld, &mut send, &mut absent)?;
+    let brought = bring_absent(repo, remote.as_ref(), &name, absent, &mut send)?;
+    let shared = sent_edits(repo, &shared, &send)?;
     let send: Vec<Id> = send.into_iter().collect();
     let sizes = pool::map(TRANSFERS, &send, |id| upload(repo, remote.as_ref(), id));
     let bytes = sizes.into_iter().sum::<Result<u64>>()?;
@@ -158,7 +205,79 @@ pub fn push(repo: &Repo, remote_name: Option<&str>, branch: Option<&str>) -> Res
         tags: tags.len(),
         conflicts,
         brought,
+        kept,
+        elsewhere,
+        shared,
+        again,
     })
+}
+
+/// Adds to `out` what `runs` bring, as [`collect`] does, leaving out their uncommitted edits
+/// unless they are `shared`, and returns each run not shared with the paths of the edits this
+/// repository holds and the remote still lacks.
+fn collect_runs(
+    repo: &Repo,
+    runs: &[(String, Id)],
+    records: &[Run],
+    known: &HashSet<Id>,
+    shared: &HashSet<String>,
+    out: &mut HashSet<Id>,
+    absent: &mut Vec<Id>,
+) -> Result<Vec<(String, Vec<String>)>> {
+    let mut left = Vec::new();
+    for ((_, id), run) in runs.iter().zip(records) {
+        let is_shared = shared.contains(&run.id);
+        let files = left_out(repo, run, is_shared)?;
+        let ids: HashSet<Id> = files.values().map(|leaf| leaf.content.id).collect();
+        collect(repo, &[(*id, Node::Run)], known, &ids, out, absent)?;
+        if !is_shared {
+            left.push((run.id.clone(), files));
+        }
+    }
+    Ok(left
+        .into_iter()
+        .filter_map(|(run, files)| {
+            let paths: Vec<String> = files
+                .into_iter()
+                .filter(|(_, leaf)| repo.store.contains(&leaf.content.id))
+                .filter(|(_, leaf)| !out.contains(&leaf.content.id))
+                .filter(|(_, leaf)| !known.contains(&leaf.content.id))
+                .map(|(path, _)| path)
+                .collect();
+            (!paths.is_empty()).then_some((run, paths))
+        })
+        .collect())
+}
+
+/// Makes sure the remote has the chunks in `absent`, which this repository never downloaded:
+/// those it lacks are downloaded from the other remotes and added to `send`. Returns how many.
+fn bring_absent(
+    repo: &Repo,
+    remote: &dyn Remote,
+    name: &str,
+    mut absent: Vec<Id>,
+    send: &mut HashSet<Id>,
+) -> Result<usize> {
+    absent.sort();
+    absent.dedup();
+    let there = pool::map(TRANSFERS, &absent, |id| remote.exists(&object_key(id)));
+    let mut lacking = Vec::new();
+    for (id, there) in absent.into_iter().zip(there) {
+        if !there? {
+            lacking.push(id);
+        }
+    }
+    let nowhere = download_chunks(repo, lacking.clone())
+        .with_context(|| format!("{name} lacks chunks this push needs"))?;
+    if !nowhere.is_empty() {
+        bail!(
+            "{name} lacks chunks this push needs: {} are not stored here and no remote has them; add the remote that has them with `baros remote add`",
+            nowhere.len()
+        );
+    }
+    let brought = lacking.len();
+    send.extend(lacking);
+    Ok(brought)
 }
 
 /// The tips of this repository's remote-tracking branches that the remote still has: it still
@@ -188,18 +307,19 @@ fn still_there(
 }
 
 /// Adds to `out` every object reachable from `roots` that is not in `known`, without entering
-/// known objects. Chunks this repository never downloaded go to `absent`: they came from a
-/// remote, and a push has to make sure its destination has them.
+/// known objects or those `left_out` names. Chunks this repository never downloaded go to
+/// `absent`: they came from a remote, and a push has to make sure its destination has them.
 fn collect(
     repo: &Repo,
     roots: &[(Id, Node)],
     known: &HashSet<Id>,
+    left_out: &HashSet<Id>,
     out: &mut HashSet<Id>,
     absent: &mut Vec<Id>,
 ) -> Result<()> {
     let mut stack = roots.to_vec();
     while let Some((id, node)) = stack.pop() {
-        if known.contains(&id) || out.contains(&id) {
+        if known.contains(&id) || left_out.contains(&id) || out.contains(&id) {
             continue;
         }
         if node == Node::Chunk && !repo.store.contains(&id) {

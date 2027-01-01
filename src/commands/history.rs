@@ -7,6 +7,7 @@ use crate::history::{chunks, first_parents, shared};
 use crate::id::Id;
 use crate::object::{Commit, Kind};
 use crate::output::{bold, clean, date, dim, duration, green, metrics, number, red, size, yellow};
+use crate::remote;
 use crate::repo::{Head, Repo};
 use crate::snapshot::{Snapshot, flatten};
 use crate::worktree::{self, Change, Lists};
@@ -215,6 +216,16 @@ pub fn diff(repo: &Repo, from: Option<&str>, to: Option<&str>) -> Result<()> {
 
 fn print_changes(repo: &Repo, before: &Snapshot, after: &Snapshot, lists: &Lists) -> Result<()> {
     let changes = worktree::changes(before, after);
+    let modified = |side: &Snapshot| -> Snapshot {
+        changes
+            .iter()
+            .filter(|(change, _)| matches!(change, Change::Modified))
+            .map(|(_, path)| (path.clone(), side[path]))
+            .filter(|(_, leaf)| !lists.contains_key(&leaf.content.id))
+            .collect()
+    };
+    remote::fill_lists(repo, &modified(before))?;
+    remote::fill_lists(repo, &modified(after))?;
     let width = changes
         .iter()
         .map(|(_, p)| p.chars().count())
