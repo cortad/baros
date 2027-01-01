@@ -128,6 +128,31 @@ fn checking_out_a_run_gives_back_the_files_it_ran_on() {
 }
 
 #[test]
+fn a_token_in_the_message_is_masked_in_the_run_and_its_outputs() {
+    let r = repo();
+    let token = format!("hf_{}", "a".repeat(34));
+    let message = format!("retry with {token}");
+    let err = said(
+        &r.root,
+        &["run", "-m", &message, "-o", "out", "--", "sh", "-c", "echo x > out"],
+    );
+    assert!(
+        err.contains("masked in the record: a value shaped like an access token"),
+        "{err}"
+    );
+    let id = ok(&r.root, &["runs"]).split_whitespace().next().unwrap().to_owned();
+    for kept in [
+        ok(&r.root, &["show", &id]),
+        ok(&r.root, &["log", "--oneline", &id]),
+    ] {
+        assert!(
+            kept.contains("retry with ***") && !kept.contains(&token),
+            "{kept}"
+        );
+    }
+}
+
+#[test]
 fn a_command_that_cannot_start_leaves_nothing_behind() {
     let r = repo();
     assert!(fails(&r.root, &["run", "--", "/no/such/program"]).contains("cannot start"));

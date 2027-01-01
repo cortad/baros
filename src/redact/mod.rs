@@ -42,13 +42,27 @@ pub fn redact(command: &[String], params: Vec<(String, String)>) -> Redacted {
             (key, mask_token_shapes(&kept, &mut masked))
         })
         .collect();
-    let mut seen = std::collections::HashSet::new();
-    masked.retain(|name| seen.insert(name.clone()));
+    dedup(&mut masked);
     Redacted {
         command,
         params,
         masked,
     }
+}
+
+impl Redacted {
+    /// `message` as the record keeps it. A message is prose, where a word such as `token` names
+    /// no credential, so only values shaped like access tokens are masked.
+    pub fn message(&mut self, message: &str) -> String {
+        let kept = mask_token_shapes(message, &mut self.masked);
+        dedup(&mut self.masked);
+        kept
+    }
+}
+
+fn dedup(masked: &mut Vec<String>) {
+    let mut seen = std::collections::HashSet::new();
+    masked.retain(|name| seen.insert(name.clone()));
 }
 
 fn redact_value(key: &str, value: &str, masked: &mut Vec<String>) -> String {
