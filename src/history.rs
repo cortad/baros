@@ -4,7 +4,7 @@ use anyhow::{Result, bail};
 
 use crate::id::Id;
 use crate::index::Index;
-use crate::object::{Commit, FileRef, Kind, List, check_text};
+use crate::object::{Commit, FileRef, Kind, check_text};
 use crate::repo::{Head, Repo};
 use crate::snapshot::{Snapshot, write_tree};
 
@@ -94,7 +94,7 @@ pub fn is_ancestor(repo: &Repo, ancestor: &Id, of: &Id) -> Result<bool> {
 pub fn chunks(repo: &Repo, content: &FileRef) -> Result<Vec<(Id, u64)>> {
     match content.kind {
         Kind::Blob => Ok(vec![(content.id, content.size)]),
-        Kind::List => Ok(List::decode(&repo.store.read(&content.id)?)?.chunks),
+        Kind::List => Ok(repo.list(&content.id)?.chunks),
         Kind::Tree => bail!("a tree is not a file"),
     }
 }

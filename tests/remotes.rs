@@ -397,3 +397,21 @@ fn a_clone_skips_branches_that_nest_in_another_case() {
         .count();
     assert_eq!(tracked, 1);
 }
+
+#[test]
+fn pull_names_the_remotes_branch_as_git_does() {
+    let (_dir, ana, bo, _) = remote_pair();
+    fs::write(bo.join("batch.yaml"), "batch: 64\n").unwrap();
+    ok(&bo, &["add", "batch.yaml"]);
+    ok(&bo, &["commit", "-m", "Batch size"]);
+    ok(&bo, &["push"]);
+
+    ok(&ana, &["switch", "-c", "sweep"]);
+    ok(&ana, &["pull", "origin", "main"]);
+    assert_eq!(
+        fs::read_to_string(ana.join("batch.yaml")).unwrap(),
+        "batch: 64\n"
+    );
+    assert!(fails(&ana, &["pull", "origin", "nothing"]).contains("no branch named nothing"));
+    assert!(fails(&ana, &["pull", "origin", "../x"]).contains("not a valid name"));
+}

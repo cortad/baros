@@ -272,3 +272,62 @@ fn a_working_tree_cannot_go_inside_the_repository() {
     assert!(!r.root.join(".baros/refs/heads/x").exists());
     assert!(ok(&r.root, &["branch"]).contains("main"));
 }
+
+#[test]
+fn a_path_that_reaches_the_repository_through_dot_dot_changes_nothing() {
+    let r = committed();
+    for sneaky in [
+        "nothing/../.baros/b/c",
+        "nothing/../.baros/config/x",
+        "nothing/../.baros/refs/heads/topic/x",
+        "nothing/../.baros/refs/tags",
+    ] {
+        let refused = fails(&r.root, &["worktree", "add", sneaky, "-b", "y"]);
+        assert!(
+            refused.contains("inside the repository's own directory"),
+            "{refused}"
+        );
+    }
+    for gone in [
+        "nothing",
+        ".baros/b",
+        ".baros/config",
+        ".baros/refs/heads/topic",
+    ] {
+        assert!(!r.root.join(gone).exists(), "{gone}");
+    }
+    assert!(r.root.join(".baros/refs/tags").is_dir());
+    ok(&r.root, &["config", "user.name", "Ana"]);
+    ok(&r.root, &["branch", "topic"]);
+    assert_eq!(ok(&r.root, &["worktree", "list"]).lines().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_that_making_the_path_would_bring_to_life_is_refused() {
+    let r = committed();
+    std::os::unix::fs::symlink("made/../.baros/refs", r.root.join("dl")).unwrap();
+    let refused = fails(&r.root, &["worktree", "add", "made/../dl/x", "-b", "y"]);
+    assert!(refused.contains("does not exist"), "{refused}");
+    assert!(!r.root.join("made").exists());
+    assert!(!r.root.join(".baros/refs/x").exists());
+    assert!(!r.root.join(".baros/refs/heads/y").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_reached_after_dot_dot_is_followed_before_anything_is_made() {
+    let r = committed();
+    std::os::unix::fs::symlink(".baros/refs", r.root.join("refs-link")).unwrap();
+    let refused = fails(
+        &r.root,
+        &["worktree", "add", "nothing/../refs-link/x", "-b", "y"],
+    );
+    assert!(
+        refused.contains("inside the repository's own directory"),
+        "{refused}"
+    );
+    assert!(!r.root.join("nothing").exists());
+    assert!(!r.root.join(".baros/refs/x").exists());
+    assert!(!r.root.join(".baros/refs/heads/y").exists());
+}

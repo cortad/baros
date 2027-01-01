@@ -68,7 +68,8 @@ proptest! {
             for c in rest {
                 prop_assert!((MIN_SIZE..=MAX_SIZE).contains(&c.len()), "a chunk of {}", c.len());
             }
-            prop_assert!(!last.is_empty() && last.len() <= MAX_SIZE);
+            // An empty file is one empty chunk.
+            prop_assert!((!last.is_empty() || len == 0) && last.len() <= MAX_SIZE);
         }
     }
 
@@ -105,7 +106,9 @@ proptest! {
     }
 
     #[test]
-    fn lists_decode_to_what_was_encoded(chunks in vec((any::<[u8; 32]>(), any::<u64>()), 0..64)) {
+    fn lists_decode_to_what_was_encoded(
+        chunks in vec((any::<[u8; 32]>(), 1..=MAX_SIZE as u64), 0..64),
+    ) {
         let list = List {
             chunks: chunks.into_iter().map(|(seed, len)| (Id::of(&seed), len)).collect(),
         };

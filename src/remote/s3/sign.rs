@@ -35,7 +35,8 @@ impl Bucket {
             ("x-amz-content-sha256", payload.clone()),
             ("x-amz-date", stamp.clone()),
         ];
-        if let Some(token) = &self.keys.token {
+        let keys = self.keys.current()?;
+        if let Some(token) = &keys.token {
             signed.push(("x-amz-security-token", token.clone()));
         }
         let canonical_headers: String = signed.iter().map(|(k, v)| format!("{k}:{v}\n")).collect();
@@ -51,13 +52,12 @@ impl Bucket {
         );
         let key = [date.as_str(), self.region.as_str(), "s3", "aws4_request"]
             .iter()
-            .fold(
-                format!("AWS4{}", self.keys.secret).into_bytes(),
-                |key, part| hmac(&key, part.as_bytes()),
-            );
+            .fold(format!("AWS4{}", keys.secret).into_bytes(), |key, part| {
+                hmac(&key, part.as_bytes())
+            });
         let authorization = format!(
             "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={names}, Signature={}",
-            self.keys.access,
+            keys.access,
             hex(&hmac(&key, to_sign.as_bytes()))
         );
 

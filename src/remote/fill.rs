@@ -9,7 +9,7 @@ use super::graph::TRANSFERS;
 use super::{missing_hint, open, url};
 use crate::edits::withheld;
 use crate::id::Id;
-use crate::object::{Kind, List};
+use crate::object::Kind;
 use crate::pool;
 use crate::repo::Repo;
 use crate::snapshot::Snapshot;
@@ -22,7 +22,7 @@ pub fn fill(repo: &Repo, files: &Snapshot) -> Result<()> {
         if leaf.content.kind != Kind::List || unfilled.contains_key(path) {
             continue;
         }
-        for (id, _) in List::decode(&repo.store.read(&leaf.content.id)?)?.chunks {
+        for (id, _) in repo.list(&leaf.content.id)?.chunks {
             if !repo.store.contains(&id) {
                 wanted.entry(id).or_default().push(path);
             }

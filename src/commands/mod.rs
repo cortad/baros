@@ -93,7 +93,11 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             with_edits,
         } => remotes::push(&open()?, remote.as_deref(), branch.as_deref(), &with_edits)?,
         Command::Fetch { remote } => remotes::fetch(&open()?, remote.as_deref())?,
-        Command::Pull { remote, prefer } => remotes::pull(&open()?, remote.as_deref(), prefer)?,
+        Command::Pull {
+            remote,
+            branch,
+            prefer,
+        } => remotes::pull(&open()?, remote.as_deref(), branch.as_deref(), prefer)?,
         Command::Clone { url, path } => remotes::clone(&cwd, &url, path.as_deref())?,
     }
     Ok(ExitCode::SUCCESS)

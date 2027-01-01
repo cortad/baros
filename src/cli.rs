@@ -220,10 +220,12 @@ pub enum Command {
         /// The remote; origin, or the only one, when left out
         remote: Option<String>,
     },
-    /// Fetch, then merge the remote's version of the current branch
+    /// Fetch, then merge a branch of the remote, the current branch's namesake when left out
     Pull {
         /// The remote; origin, or the only one, when left out
         remote: Option<String>,
+        /// The remote's branch to bring in; the current branch's name when left out
+        branch: Option<String>,
         /// Which version to keep of a file both sides changed
         #[arg(long, value_enum)]
         prefer: Option<Side>,

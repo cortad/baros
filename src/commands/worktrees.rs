@@ -1,5 +1,6 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use ignore::WalkBuilder;
@@ -24,29 +25,33 @@ pub fn worktree(repo: &Repo, cwd: &Path, action: Option<WorktreeAction>) -> Resu
 }
 
 fn add(repo: &Repo, path: &Path, rev: Option<&str>, branch: Option<&str>) -> Result<()> {
-    let (added, target) = {
+    let (added, target, created) = {
         let _lock = repo.lock()?;
         if path.is_file() || fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some()) {
             bail!("{} already exists and is not empty", path.display());
         }
-        if absolute(path).starts_with(&repo.common) {
-            bail!(
-                "{} is inside the repository's own directory",
-                path.display()
-            );
-        }
+        refuse_inside(repo, path, &resolved(path)?)?;
         let (head, target, new) = choose(repo, path, rev, branch)?;
         fs::create_dir_all(path).with_context(|| format!("cannot create {}", path.display()))?;
-        let added = repo.add_worktree(&fs::canonicalize(path)?, &head)?;
-        if let (Head::Branch(name), true) = (&head, new) {
-            repo.write_ref(&format!("refs/heads/{name}"), &target)?;
-        }
-        (added, target)
+        let root = fs::canonicalize(path)?;
+        refuse_inside(repo, path, &root)?;
+        let added = repo.add_worktree(&root, &head)?;
+        let created = match (&head, new) {
+            (Head::Branch(name), true) => {
+                repo.write_ref(&format!("refs/heads/{name}"), &target)?;
+                Some(name.clone())
+            }
+            _ => None,
+        };
+        (added, target, created)
     };
     let shown = clean(&added.root.display().to_string());
     fill(&added, &target).with_context(|| {
+        let kept = created.map_or(String::new(), |name| {
+            format!("; branch {name} stays, and then `baros worktree add {shown} {name}` tries again")
+        });
         format!(
-            "the working tree at {shown} was left unfinished; `baros worktree remove --force {shown}` takes it away"
+            "the working tree at {shown} was left unfinished; `baros worktree remove --force {shown}` takes it away{kept}"
         )
     })?;
     let place = match added.head()? {
@@ -150,7 +155,7 @@ fn list(repo: &Repo) -> Result<()> {
 }
 
 fn remove(repo: &Repo, path: &Path, force: bool) -> Result<()> {
-    let wanted = absolute(path);
+    let wanted = resolved(path)?;
     let trees = repo.worktrees()?;
     if trees[0].root == wanted {
         bail!("the main working tree holds the repository itself and cannot be removed");
@@ -220,13 +225,53 @@ fn refuse_unsaved(tree: &Repo) -> Result<()> {
     Ok(())
 }
 
-/// `path` as the working tree list records it, also once its directory is gone.
-fn absolute(path: &Path) -> PathBuf {
-    if let Ok(real) = fs::canonicalize(path) {
-        return real;
+fn refuse_inside(repo: &Repo, path: &Path, at: &Path) -> Result<()> {
+    if !at.starts_with(&repo.common) {
+        return Ok(());
     }
-    match (path.parent().map(fs::canonicalize), path.file_name()) {
-        (Some(Ok(parent)), Some(name)) => parent.join(name),
-        _ => path.to_owned(),
+    let shown = clean(&at.display().to_string());
+    if at == path {
+        bail!("{shown} is inside the repository's own directory");
     }
+    bail!(
+        "{} leads to {shown}, inside the repository's own directory",
+        path.display()
+    );
+}
+
+/// Where `path` is, or will be once `create_dir_all` has made it. Each prefix is asked of the
+/// filesystem as the walk reaches it, so a link is followed wherever it comes, after a `..` out
+/// of a directory that does not exist yet too; what does not exist is taken by name, since it
+/// becomes a plain directory, and a link to nothing is refused. This is also how the working
+/// tree list records a root, so it still matches one whose directory is gone.
+fn resolved(path: &Path) -> Result<PathBuf> {
+    let mut at = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                at.pop();
+            }
+            part => {
+                at.push(part);
+                match fs::canonicalize(&at) {
+                    Ok(real) => at = real,
+                    // A dangling link stays a link, and making its missing target's parents on
+                    // the way can bring it to life pointing anywhere.
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        if at.symlink_metadata().is_ok() {
+                            bail!(
+                                "{} is a link to something that does not exist",
+                                clean(&at.display().to_string())
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        return Err(e).with_context(|| format!("cannot open {}", at.display()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(at)
 }
