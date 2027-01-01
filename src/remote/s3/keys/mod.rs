@@ -226,13 +226,24 @@ fn body(reply: Result<Response<Body>, ureq::Error>, from: &str) -> Result<String
     if !status.is_success() {
         let code = tags(&text, "Code").next().unwrap_or_default();
         let message = tags(&text, "Message").next().unwrap_or_default();
-        bail!("{}", format!("{from} answered {status} {code} {message}").trim_end());
+        let detail = format!("{status} {code} {message}");
+        bail!("{from} answered {}", detail.trim_end());
     }
     Ok(text)
 }
 
 fn now() -> i64 {
     now_ms() / 1000
+}
+
+/// The message of a fetch that should have failed. Credentials have no `Debug`, so that keys
+/// can never end up in a log, which rules out `unwrap_err`.
+#[cfg(test)]
+fn refusal(result: Result<Credentials>) -> String {
+    match result {
+        Ok(_) => panic!("the keys were accepted"),
+        Err(error) => format!("{error:#}"),
+    }
 }
 
 /// Unix seconds of an RFC 3339 time such as `2027-01-01T12:00:00Z`, the way the AWS tools
@@ -263,7 +274,12 @@ fn zoned(time: &str) -> Option<(&str, i64)> {
     let (clock, zone) = time.split_at(time.rfind(['+', '-'])?);
     let (hours, minutes) = zone[1..].split_once(':')?;
     let seconds = (digits(hours)? * 60 + digits(minutes)?) * 60;
-    Some((clock, if zone.starts_with('-') { -seconds } else { seconds }))
+    let offset = if zone.starts_with('-') {
+        -seconds
+    } else {
+        seconds
+    };
+    Some((clock, offset))
 }
 
 fn numbers(text: &str, separator: char) -> Option<[i64; 3]> {
@@ -302,7 +318,13 @@ mod tests {
         assert_eq!(unix_time("2015-08-30T14:36:00+02:00"), Some(1_440_938_160));
         assert_eq!(unix_time("2015-08-30T07:36:00-05:00"), Some(1_440_938_160));
         assert_eq!(unix_time("1970-01-01T00:00:00Z"), Some(0));
-        for bad in ["", "2015-08-30", "2015-13-30T12:36:00Z", "2015-08-30T12:36Z", "x"] {
+        for bad in [
+            "",
+            "2015-08-30",
+            "2015-13-30T12:36:00Z",
+            "2015-08-30T12:36Z",
+            "x",
+        ] {
             assert_eq!(unix_time(bad), None, "{bad}");
         }
         for days in [-1, 0, 59, 60, 11_016, 20_819, 100_000] {

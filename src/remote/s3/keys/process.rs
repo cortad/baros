@@ -5,7 +5,12 @@ use serde_json::Value;
 
 use super::Credentials;
 
-const FIELDS: [&str; 4] = ["AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration"];
+const FIELDS: [&str; 4] = [
+    "AccessKeyId",
+    "SecretAccessKey",
+    "SessionToken",
+    "Expiration",
+];
 
 /// Runs the profile's `credential_process` through the shell, as the AWS SDKs do on Unix, and
 /// reads the keys it prints. Its stdin and stderr stay on the terminal, so a process that asks
@@ -19,7 +24,10 @@ pub(super) fn run(command: &str) -> Result<Credentials> {
         .output()
         .context("cannot start the profile's credential_process")?;
     if !output.status.success() {
-        bail!("the profile's credential_process failed ({})", output.status);
+        bail!(
+            "the profile's credential_process failed ({})",
+            output.status
+        );
     }
     let value: Value = serde_json::from_slice(&output.stdout)
         .context("the profile's credential_process printed something other than JSON")?;

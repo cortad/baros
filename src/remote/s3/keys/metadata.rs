@@ -23,7 +23,9 @@ impl Container {
         let relative = env("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI");
         let url = match (relative, env("AWS_CONTAINER_CREDENTIALS_FULL_URI")) {
             (Some(path), _) if path.starts_with('/') => format!("http://169.254.170.2{path}"),
-            (Some(path), _) => bail!("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI {path:?} must start with /"),
+            (Some(path), _) => {
+                bail!("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI {path:?} must start with /")
+            }
             (None, Some(url)) => url,
             (None, None) => return Ok(None),
         };
