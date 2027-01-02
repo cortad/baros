@@ -1,4 +1,5 @@
 use std::fs::{File, OpenOptions, TryLockError};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -42,11 +43,14 @@ impl Lock {
     }
 }
 
+/// Opens the lock file, creating it when missing. A link in its place is refused, so a link
+/// planted in a shared remote cannot make baros create or open a file somewhere else.
 fn open(path: &Path) -> Result<File> {
     OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .with_context(|| format!("cannot open {}", path.display()))
 }
