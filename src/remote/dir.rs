@@ -46,14 +46,24 @@ impl Remote for Dir {
         Ok(Some(bytes))
     }
 
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool> {
         let path = self.root.join(key);
-        if !fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64) {
+        let existing = fs::metadata(&path).ok().map(|m| m.len());
+        if existing != Some(bytes.len() as u64) {
             write_atomic_in(&path, bytes, false)
                 .with_context(|| format!("cannot write {key} to {}", self.root.display()))?;
         }
         self.pending.push(path);
-        Ok(())
+        Ok(existing.is_none())
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        match fs::remove_file(self.root.join(key)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("cannot delete {key} from {}", self.root.display()))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn exists(&self, key: &str) -> Result<bool> {

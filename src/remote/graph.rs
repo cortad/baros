@@ -81,6 +81,32 @@ pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node
     })
 }
 
+/// Adds to `out` every object reachable from `roots` that is not in `known`, without entering
+/// known objects or those `left_out` names. Chunks this repository never downloaded go to
+/// `absent`: they came from a remote, and a push has to make sure its destination has them.
+pub(super) fn collect(
+    repo: &Repo,
+    roots: &[(Id, Node)],
+    known: &HashSet<Id>,
+    left_out: &HashSet<Id>,
+    out: &mut HashSet<Id>,
+    absent: &mut Vec<Id>,
+) -> Result<()> {
+    let mut stack = roots.to_vec();
+    while let Some((id, node)) = stack.pop() {
+        if known.contains(&id) || left_out.contains(&id) || out.contains(&id) {
+            continue;
+        }
+        if node == Node::Chunk && !repo.store.contains(&id) {
+            absent.push(id);
+            continue;
+        }
+        out.insert(id);
+        stack.extend(children(repo, &id, node)?);
+    }
+    Ok(())
+}
+
 pub(super) fn names(keys: Vec<String>, prefix: &str) -> HashSet<String> {
     keys.into_iter()
         .filter_map(|k| k.strip_prefix(prefix).map(str::to_owned))
