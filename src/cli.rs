@@ -133,6 +133,16 @@ pub enum Command {
         /// at the end, the run is recorded without outputs and a warning says so
         #[arg(short, long = "output", value_name = "path")]
         outputs: Vec<String>,
+        /// Link the run to a W&B run in this project, whose id is the run's own or
+        /// WANDB_RUN_ID when set; at the end, its metrics are sent there as baros/<name>
+        /// when the python3 on PATH can import wandb
+        #[arg(long, value_name = "entity/project")]
+        wandb: Option<String>,
+        /// Open an MLflow run in this experiment, which the command's mlflow.start_run()
+        /// continues, and send it the run's metrics as baros/<name> at the end; needs the
+        /// python3 on PATH to import mlflow
+        #[arg(long, value_name = "experiment")]
+        mlflow: Option<String>,
         /// The command, after `--`
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,

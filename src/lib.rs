@@ -27,4 +27,5 @@ mod repo;
 mod run;
 mod snapshot;
 mod store;
+pub mod tracker;
 mod worktree;

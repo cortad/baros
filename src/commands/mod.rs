@@ -15,6 +15,7 @@ use crate::cli::Command;
 use crate::merge::Merged;
 use crate::repo::Repo;
 use crate::worktree::Local;
+use experiments::Trackers;
 
 fn local(force: bool) -> Local {
     if force { Local::Discard } else { Local::Keep }
@@ -66,9 +67,20 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             message,
             params,
             outputs,
+            wandb,
+            mlflow,
             command,
         } => {
-            return experiments::run(&open()?, &cwd, message, &params, &outputs, command);
+            let trackers = Trackers { wandb, mlflow };
+            return experiments::run(
+                &open()?,
+                &cwd,
+                message,
+                &params,
+                &outputs,
+                trackers,
+                command,
+            );
         }
         Command::Metric { name, value, step } => crate::run::metric(&name, value, step)?,
         Command::Runs {

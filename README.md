@@ -155,7 +155,7 @@ Saving a new version of a 1 GiB model after a small edit.
 
 | If you use | Where baros fits |
 |---|---|
-| **W&B or MLflow** | Keep your tracker. Wrap the training script in `baros run` to keep its exact inputs and outputs. [Report metrics](docs/guide.md#recording-metrics) to baros separately. |
+| **W&B or MLflow** | Keep your tracker. Wrap the training script in `baros run --wandb team/project` or `--mlflow <experiment>` to keep its exact inputs and outputs, linked to the tracker's run. Metrics reported to baros are sent there too. [Linking runs](docs/guide.md#linking-a-run-to-wb-or-mlflow) |
 | **Training checkpoints** | Add `-o checkpoints` to keep the directory with each run. Go back to an earlier run by ID. |
 | **PyTorch DDP or Slurm** | Wrap the launcher in `baros run`. Record the job as one experiment and push to shared storage. |
 | **Rented GPUs** | Before releasing the machine, commit your changes and push, or review them and push with `baros push --with-edits <run>`. Fetch the results on your laptop and check out the model you want. |
@@ -168,7 +168,7 @@ Saving a new version of a 1 GiB model after a small edit.
 ## Good to know
 
 - **Training from scratch.** When every weight changes, chunk sharing offers little benefit.
-- **Experiment tracking.** baros records metrics and compares runs in the terminal. There are no metric charts, Python API or built-in W&B and MLflow integrations.
+- **Experiment tracking.** baros records metrics and compares runs in the terminal. There are no metric charts or Python API. Links to W&B and MLflow send baros's metrics there; they don't bring the tracker's metrics into baros.
 - **Distributed training.** baros records the command you launch. It has no special knowledge of ranks or sharded checkpoints.
 - **Storage.** Checkout restores a whole version. There are no retention rules, garbage collection or Hugging Face Hub remotes and exports.
 - **Notebooks.** baros versions notebook files without a notebook-specific diff.

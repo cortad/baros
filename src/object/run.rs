@@ -5,8 +5,8 @@ use std::fmt::Write;
 use anyhow::{Context, Result, bail};
 
 use super::{
-    FileRef, Signature, canonical, check_metric_name, check_run_id, check_text, parse_file_ref,
-    parse_id, split_message,
+    FileRef, Link, Signature, canonical, check_metric_name, check_run_id, check_text,
+    parse_file_ref, parse_id, split_message,
 };
 use crate::id::Id;
 
@@ -45,6 +45,8 @@ pub struct Run {
     pub metrics: Vec<(String, f64)>,
     /// Every value reported, as `step<TAB>name<TAB>value` lines.
     pub series: Option<FileRef>,
+    /// The same run in W&B or MLflow.
+    pub links: Vec<Link>,
     pub message: String,
 }
 
@@ -94,6 +96,9 @@ impl Run {
         if let Some(s) = &self.series {
             writeln!(out, "series {} {} {}", s.kind.as_str(), s.id, s.size).unwrap();
         }
+        for link in &self.links {
+            writeln!(out, "link {}", link.encode()).unwrap();
+        }
         writeln!(out, "\n{}", self.message).unwrap();
         out.into_bytes()
     }
@@ -103,7 +108,7 @@ impl Run {
         let (mut id, mut snapshot, mut author, mut outcome) = (None, None, None, None);
         let (mut version, mut output, mut series) = (None, None, None);
         let (mut host, mut started, mut ended, mut command) = (String::new(), 0, 0, Vec::new());
-        let (mut params, mut metrics) = (Vec::new(), Vec::new());
+        let (mut params, mut metrics, mut links) = (Vec::new(), Vec::new(), Vec::new());
         for (key, value) in headers {
             match key {
                 "id" => {
@@ -137,6 +142,7 @@ impl Run {
                     metrics.push((name.to_owned(), v.parse()?));
                 }
                 "series" => series = Some(parse_file_ref(value)?),
+                "link" => links.push(Link::decode(value)?),
                 _ => bail!("unknown run field {key:?}"),
             }
         }
@@ -155,6 +161,7 @@ impl Run {
             params,
             metrics,
             series,
+            links,
             message,
         };
         canonical(bytes, run, Run::encode, "run")
@@ -164,8 +171,8 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::object::Kind;
     use crate::object::tests::signature;
+    use crate::object::{Kind, Tracker};
 
     #[test]
     fn run_round_trip() {
@@ -192,6 +199,11 @@ mod tests {
                 id: Id::of(b"series"),
                 size: 42,
             }),
+            links: vec![Link {
+                tracker: Tracker::Wandb,
+                id: "team/gpt/k3x9p2mq".into(),
+                url: Some("https://wandb.ai/team/gpt/runs/k3x9p2mq".into()),
+            }],
             message: "Does a longer warmup remove the early spikes?".into(),
         };
         let decoded = Run::decode(&run.encode()).unwrap();
@@ -200,5 +212,6 @@ mod tests {
         assert_eq!(decoded.command, run.command);
         assert_eq!(decoded.outcome, run.outcome);
         assert_eq!(decoded.param("lr"), Some("3e-4"));
+        assert_eq!(decoded.links, run.links);
     }
 }
