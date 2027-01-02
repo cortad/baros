@@ -1,8 +1,11 @@
 mod common;
 
 use std::fs;
+use std::path::Path;
 use std::process::Command;
 
+use baros::id::Id;
+use baros::object::{Commit, Entry, FileRef, Kind, Outcome, Run, Signature, Tree};
 use common::*;
 
 #[test]
@@ -200,6 +203,80 @@ fn a_reader_that_stops_early_does_not_cost_the_record() {
     let runs = ok(&r.root, &["runs"]);
     assert_eq!(runs.lines().count(), 1, "{runs}");
     assert_eq!(fs::read_dir(r.root.join(".baros/runs")).unwrap().count(), 0);
+}
+
+/// A remote holding one commit and a run that claims to have started at the earliest time an
+/// i64 holds and ended at the latest.
+fn remote_with_endless_run(shared: &Path) {
+    let store = |bytes: &[u8]| {
+        let id = Id::of(bytes);
+        let hex = id.to_string();
+        let path = shared.join("objects").join(&hex[..2]).join(&hex[2..]);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+        id
+    };
+    let blob = FileRef {
+        kind: Kind::Blob,
+        id: store(b"x"),
+        size: 1,
+    };
+    let tree = store(
+        &Tree {
+            entries: vec![Entry {
+                name: "x".into(),
+                exec: false,
+                content: blob,
+            }],
+        }
+        .encode(),
+    );
+    let author = Signature {
+        name: "Ana".into(),
+        email: "a@b".into(),
+        time: 0,
+    };
+    let commit = Commit {
+        tree,
+        parents: vec![],
+        author: author.clone(),
+        message: "base".into(),
+    };
+    let run = Run {
+        id: "endless".into(),
+        version: Some(store(&commit.encode())),
+        snapshot: tree,
+        output: None,
+        author,
+        host: "h".into(),
+        started: i64::MIN,
+        ended: i64::MAX,
+        outcome: Outcome::Exited(0),
+        command: vec!["true".into()],
+        params: vec![],
+        metrics: vec![("loss".into(), 0.5)],
+        series: None,
+        message: "m".into(),
+    };
+    fs::create_dir_all(shared.join("refs/heads")).unwrap();
+    fs::create_dir_all(shared.join("refs/runs")).unwrap();
+    let version = run.version.unwrap();
+    fs::write(shared.join("refs/heads/main"), format!("{version}\n")).unwrap();
+    let id = store(&run.encode());
+    fs::write(shared.join("refs/runs/endless"), format!("{id}\n")).unwrap();
+    fs::write(shared.join("baros"), "baros remote 1\n").unwrap();
+}
+
+#[test]
+fn a_run_with_any_two_times_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    remote_with_endless_run(&shared);
+    ok(dir.path(), &["clone", &shared.display().to_string(), "c"]);
+    let c = dir.path().join("c");
+    assert!(ok(&c, &["runs"]).contains("endless"));
+    assert!(ok(&c, &["show", "endless"]).contains("took"));
+    assert!(ok(&c, &["compare", "endless", "endless"]).contains("took"));
 }
 
 #[test]

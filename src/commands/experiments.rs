@@ -43,11 +43,7 @@ pub fn run(
         Outcome::Exited(0) => green("exit 0"),
         other => red(&describe(other)),
     };
-    let mut line = format!(
-        "run {} {outcome} after {}",
-        run.id,
-        duration(run.ended - run.started)
-    );
+    let mut line = format!("run {} {outcome} after {}", run.id, duration(run.took()));
     if !run.metrics.is_empty() {
         line.push_str(&format!("  {}", metrics(&run.metrics, 6)));
     }
@@ -114,7 +110,7 @@ pub fn runs(
             dim(&date(run.started / 1000)),
             version,
             outcome,
-            duration(run.ended - run.started),
+            duration(run.took()),
             summary,
             dim(run.message.lines().next().unwrap_or(""))
         );
