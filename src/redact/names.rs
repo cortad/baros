@@ -20,8 +20,8 @@ const SECRET_WORDS: [&str; 13] = [
 ];
 
 /// Short words that mark a credential only as the last word of a name, so that `DB_PASS`,
-/// `MYSQL_PWD` and `GITHUB_PAT` do and `pass_at_k` does not.
-const LAST_WORDS: [&str; 3] = ["pass", "pwd", "pat"];
+/// `MYSQL_PWD`, `GITHUB_PAT`, `--pw` and `--bearer` do and `pass_at_k` does not.
+const LAST_WORDS: [&str; 5] = ["pass", "pwd", "pat", "pw", "bearer"];
 
 /// A last word that says the name describes a credential without holding one: where it is
 /// kept, how it is counted or cached.
