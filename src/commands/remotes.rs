@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::{Result, bail};
 
 use crate::cli::RemoteAction;
+use crate::hub::{self, Export};
 use crate::merge::{Side, current_branch};
 use crate::output::{clean, count, size};
 use crate::remote::{self, Fetched};
@@ -150,6 +151,34 @@ fn print_dropped(fetched: &Fetched) {
             was.short()
         );
     }
+}
+
+pub fn export(repo: &Repo, request: &Export) -> Result<()> {
+    let exported = hub::export(repo, request)?;
+    let commit = match &exported.commit {
+        Some(commit) => format!(" as commit {}", &commit[..12]),
+        None => String::new(),
+    };
+    eprintln!(
+        "exported {} ({}) to {} on {}{commit}",
+        count(exported.files, "file"),
+        size(exported.bytes),
+        request.to.trim_end_matches('/'),
+        request.revision
+    );
+    eprintln!(
+        "sent {} ({}), skipped {} the Hub had already",
+        count(exported.sent, "LFS object"),
+        size(exported.sent_bytes),
+        exported.present
+    );
+    if !exported.ignored.is_empty() {
+        eprintln!(
+            "warning: the Hub repository's .gitignore left out {}",
+            exported.ignored.join(", ")
+        );
+    }
+    Ok(())
 }
 
 pub fn clone(cwd: &Path, url: &str, path: Option<&Path>) -> Result<()> {

@@ -14,6 +14,7 @@ pub mod delta;
 mod edits;
 mod fs;
 mod history;
+pub mod hub;
 pub mod id;
 mod index;
 mod lock;

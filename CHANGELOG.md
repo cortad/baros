@@ -2,6 +2,17 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- `baros export <rev-or-run> hf://namespace/name` uploads files to a Hugging Face Hub model repository as one commit there, titled with the baros commit's first line. A branch, tag or revision sends every file it holds; a run sends only the files its outputs added or changed. `--path <dir>` sends only that directory, placed at the top of the repository, and `--revision <branch>` picks the Hub branch. Large files go as LFS objects named by their SHA-256, so a repeated export sends only what the Hub lacks, and a file stays in the store and is read chunk by chunk, so memory does not grow with its size. On a Mac, against a stand-in for the Hub on the same machine, a 256 MiB checkpoint exported in 1.91 s with 9 MiB peak memory, and again in 0.48 s with nothing sent.
+- The token comes from `HF_TOKEN` and goes only to the Hub's address (`HF_ENDPOINT`, or https://huggingface.co), never to the storage the Hub hands uploads to; it does not appear in output or errors, even when an answer quotes it. Plain `http` is accepted only for this machine, and redirects are not followed. A file that is a run's uncommitted edit stops the export, as it stops a push, unless the run is named with `--with-edits`.
+
+### Known issues
+
+- `baros export` has been tested only against the stand-in, not against huggingface.co. It uses the Hub's LFS upload interface, which the Hub keeps for repositories stored with Xet, and it needs the repository and branch to exist. Report an answer from the Hub that it refuses.
+
 ## 0.3.0
 
 ### Upgrading

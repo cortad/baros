@@ -10,7 +10,7 @@ mod withheld;
 pub use fetch::{Fetched, clone, fetch, merge_fetched};
 pub use fill::{fill, fill_lists};
 pub use push::push;
-pub use withheld::refuse_delete;
+pub use withheld::{refuse_delete, shared_runs};
 
 use std::path::Path;
 
