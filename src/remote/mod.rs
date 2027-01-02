@@ -4,6 +4,7 @@ mod fill;
 mod graph;
 mod push;
 mod s3;
+mod sent;
 mod withheld;
 
 pub use fetch::{Fetched, clone, fetch, merge_fetched};
@@ -28,8 +29,10 @@ pub trait Remote: Sync {
     /// The bytes under `key`, or `None` when there are none.
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
     /// Stores an object. Object keys are hashes of their bytes, so a key that exists already
-    /// holds the same bytes and is left as it is.
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()>;
+    /// holds the same bytes and is left as it is. Returns whether this call created the key.
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool>;
+    /// Removes an object a failed push created. A key that does not exist is not an error.
+    fn delete(&self, key: &str) -> Result<()>;
     /// Whether `key` exists, without reading it.
     fn exists(&self, key: &str) -> Result<bool>;
     /// Every key that starts with `prefix`.

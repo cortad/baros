@@ -190,8 +190,13 @@ impl Remote for Bucket {
         Ok(self.get_with_etag(key)?.map(|(bytes, _)| bytes))
     }
 
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<()> {
-        self.put_if_absent(key, bytes).map(drop)
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool> {
+        self.put_if_absent(key, bytes)
+    }
+
+    fn delete(&self, key: &str) -> Result<()> {
+        let mut response = self.send("DELETE", &self.url(Some(key), &[]), &[], b"")?;
+        check(&mut response, &format!("delete {key}"))
     }
 
     fn exists(&self, key: &str) -> Result<bool> {

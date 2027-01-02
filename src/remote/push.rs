@@ -3,7 +3,8 @@ use std::collections::HashSet;
 use anyhow::{Context, Result, bail};
 
 use super::fill::download_chunks;
-use super::graph::{Node, TRANSFERS, children, names, object_key, parse_ref};
+use super::graph::{Node, TRANSFERS, collect, names, object_key, parse_ref};
+use super::sent::Sent;
 use super::withheld::{
     Root, left_out, published_edits, refuse_reached, sent_edits, shared_runs, stayed_elsewhere,
 };
@@ -39,8 +40,10 @@ pub struct Pushed {
 
 /// Sends a branch, with every run and tag the remote lacks. Objects go first and refs last, so
 /// a reader never finds a ref whose objects are not there yet. The branch moves only if the
-/// remote still holds what this repository last saw of it. The content of a run's uncommitted
-/// edits is sent only for the runs `share` names, whether or not the remote has them already.
+/// remote still holds what this repository last saw of it, which is checked before anything is
+/// sent; a push that fails after sending deletes what it created. The content of a run's
+/// uncommitted edits is sent only for the runs `share` names, whether or not the remote has
+/// them already.
 pub fn push(
     repo: &Repo,
     remote_name: Option<&str>,
@@ -70,6 +73,8 @@ pub fn push(
             bail!("{branch} clashes with the remote's branch {theirs}; push it under another name");
         }
     }
+    let key = format!("refs/heads/{branch}");
+    let current = can_move(repo, remote.as_ref(), &branch, &key, local)?;
 
     let tracking = still_there(repo, remote.as_ref(), &name, &heads)?;
     let known_commits = reachable(repo, tracking.iter().copied())?;
@@ -141,47 +146,32 @@ pub fn push(
     let brought = bring_absent(repo, remote.as_ref(), &name, absent, &mut send)?;
     let shared = sent_edits(repo, &shared, &send)?;
     let send: Vec<Id> = send.into_iter().collect();
-    let sizes = pool::map(TRANSFERS, &send, |id| upload(repo, remote.as_ref(), id));
-    let bytes = sizes.into_iter().sum::<Result<u64>>()?;
+    let mut sent = Sent::upload(repo, remote.as_ref(), &name, &send)?;
 
-    let key = format!("refs/heads/{branch}");
-    let current = remote.get(&key)?.map(|b| parse_ref(&b, &key)).transpose()?;
-    let moved = if current == Some(local) {
-        None
-    } else {
-        if let Some(theirs) = current
-            && (!repo.store.contains(&theirs) || !is_ancestor(repo, &theirs, &local)?)
-        {
-            let hint = match repo.head()? {
-                Head::Branch(current) if current == branch => "run `baros pull` first".to_owned(),
-                _ => format!("switch to {branch} and run `baros pull`"),
-            };
-            bail!("the remote's {branch} has commits this repository does not have; {hint}");
-        }
-        let old = current.map(|id| format!("{id}\n"));
-        if !remote.swap(
-            &key,
-            old.as_deref().map(str::as_bytes),
-            format!("{local}\n").as_bytes(),
-        )? {
-            bail!(
-                "{branch} moved on the remote while this push ran; run `baros pull` and push again"
-            );
-        }
-        Some((current, local))
+    let moved = match move_branch(remote.as_ref(), &branch, &key, current, local) {
+        Ok(moved) => moved,
+        Err(error) => return Err(sent.undo(repo, remote.as_ref(), &name, &known, error)),
     };
-    {
-        let _lock = repo.lock()?;
-        repo.write_ref(&format!("refs/remotes/{name}/{branch}"), &local)?;
+    sent.wrote((local, Node::Commit));
+    for root in &earlier {
+        sent.wrote(*root);
     }
-    let mut conflicts = Vec::new();
-    for (key, id) in runs
+    if let Err(error) = track(repo, &name, &branch, local) {
+        return Err(sent.undo(repo, remote.as_ref(), &name, &known, error));
+    }
+    let new_refs = runs
         .iter()
-        .map(|(r, id)| (format!("refs/runs/{r}"), id))
-        .chain(tags.iter().map(|(t, id)| (format!("refs/tags/{t}"), id)))
-    {
-        if !remote.swap(&key, None, format!("{id}\n").as_bytes())? {
-            conflicts.push(key);
+        .map(|(r, id)| (format!("refs/runs/{r}"), (*id, Node::Run)))
+        .chain(
+            tags.iter()
+                .map(|(t, id)| (format!("refs/tags/{t}"), (*id, Node::Commit))),
+        );
+    let mut conflicts = Vec::new();
+    for (key, root) in new_refs {
+        match remote.swap(&key, None, format!("{}\n", root.0).as_bytes()) {
+            Ok(true) => sent.wrote(root),
+            Ok(false) => conflicts.push(key),
+            Err(error) => return Err(sent.undo(repo, remote.as_ref(), &name, &known, error)),
         }
     }
     let published: Vec<(String, Id)> = repo
@@ -199,7 +189,7 @@ pub fn push(
     }
     Ok(Pushed {
         objects: send.len(),
-        bytes,
+        bytes: sent.bytes,
         moved,
         runs: runs.len(),
         tags: tags.len(),
@@ -306,34 +296,49 @@ fn still_there(
     Ok(out)
 }
 
-/// Adds to `out` every object reachable from `roots` that is not in `known`, without entering
-/// known objects or those `left_out` names. Chunks this repository never downloaded go to
-/// `absent`: they came from a remote, and a push has to make sure its destination has them.
-fn collect(
+/// The remote's tip of `branch`, once it is clear the push can move it to `local`: the tip is
+/// `local` already, or this repository holds it and `local` descends from it.
+fn can_move(
     repo: &Repo,
-    roots: &[(Id, Node)],
-    known: &HashSet<Id>,
-    left_out: &HashSet<Id>,
-    out: &mut HashSet<Id>,
-    absent: &mut Vec<Id>,
-) -> Result<()> {
-    let mut stack = roots.to_vec();
-    while let Some((id, node)) = stack.pop() {
-        if known.contains(&id) || left_out.contains(&id) || out.contains(&id) {
-            continue;
-        }
-        if node == Node::Chunk && !repo.store.contains(&id) {
-            absent.push(id);
-            continue;
-        }
-        out.insert(id);
-        stack.extend(children(repo, &id, node)?);
+    remote: &dyn Remote,
+    branch: &str,
+    key: &str,
+    local: Id,
+) -> Result<Option<Id>> {
+    let current = remote.get(key)?.map(|b| parse_ref(&b, key)).transpose()?;
+    if let Some(theirs) = current
+        && theirs != local
+        && (!repo.store.contains(&theirs) || !is_ancestor(repo, &theirs, &local)?)
+    {
+        let hint = match repo.head()? {
+            Head::Branch(current) if current == branch => "run `baros pull` first".to_owned(),
+            _ => format!("switch to {branch} and run `baros pull`"),
+        };
+        bail!("the remote's {branch} has commits this repository does not have; {hint}");
     }
-    Ok(())
+    Ok(current)
 }
 
-fn upload(repo: &Repo, remote: &dyn Remote, id: &Id) -> Result<u64> {
-    let bytes = repo.store.read(id)?;
-    remote.put(&object_key(id), &bytes)?;
-    Ok(bytes.len() as u64)
+/// Moves the remote's `branch` from `current`, where [`can_move`] found it, to `local`.
+fn move_branch(
+    remote: &dyn Remote,
+    branch: &str,
+    key: &str,
+    current: Option<Id>,
+    local: Id,
+) -> Result<Option<(Option<Id>, Id)>> {
+    if current == Some(local) {
+        return Ok(None);
+    }
+    let old = current.map(|id| format!("{id}\n"));
+    let new = format!("{local}\n");
+    if !remote.swap(key, old.as_deref().map(str::as_bytes), new.as_bytes())? {
+        bail!("{branch} moved on the remote while this push ran; run `baros pull` and push again");
+    }
+    Ok(Some((current, local)))
+}
+
+fn track(repo: &Repo, name: &str, branch: &str, local: Id) -> Result<()> {
+    let _lock = repo.lock()?;
+    repo.write_ref(&format!("refs/remotes/{name}/{branch}"), &local)
 }

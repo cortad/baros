@@ -117,7 +117,12 @@ pub fn objects_holding(store: &Path, needle: &[u8]) -> usize {
 }
 
 pub fn objects(root: &Path) -> usize {
-    fs::read_dir(root.join(".baros/objects"))
+    stored(&root.join(".baros"))
+}
+
+/// How many objects the store at `store` holds.
+pub fn stored(store: &Path) -> usize {
+    fs::read_dir(store.join("objects"))
         .unwrap()
         .map(|d| fs::read_dir(d.unwrap().path()).unwrap().count())
         .sum()

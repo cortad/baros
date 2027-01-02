@@ -265,6 +265,57 @@ fn an_edited_checkpoint_stays_here_until_its_run_is_named() {
 }
 
 #[test]
+fn a_push_refused_for_pull_sends_nothing() {
+    let (_dir, ana, bo, shared) = remote_pair();
+    let shared = Path::new(&shared);
+    fs::write(bo.join("notes.txt"), "warmup 500\n").unwrap();
+    ok(&bo, &["add", "notes.txt"]);
+    ok(&bo, &["commit", "-m", "Notes"]);
+    ok(&bo, &["push"]);
+    let run = run_with_token(&ana, &token("a"));
+    let before = stored(shared);
+
+    let err = fails(&ana, &["push", "--with-edits", &run]);
+    assert!(err.contains("run `baros pull` first"), "{err}");
+    assert_eq!(objects_holding(shared, token("a").as_bytes()), 0);
+    assert_eq!(stored(shared), before);
+
+    fs::write(ana.join("config.yaml"), "lr: 1e-3\n").unwrap();
+    fs::remove_file(ana.join("scores.txt")).unwrap();
+    ok(&ana, &["pull"]);
+    let pushed = said(&ana, &["push"]);
+    let kept = format!("kept run {run}'s uncommitted edits to config.yaml on this machine");
+    assert!(pushed.contains(&kept), "{pushed}");
+    ok(&bo, &["fetch"]);
+    let err = fails(&bo, &["checkout", &run]);
+    assert!(err.contains(&stayed(&run, "config.yaml")), "{err}");
+}
+
+#[test]
+fn a_push_that_fails_after_sending_deletes_what_it_sent() {
+    let (_dir, ana, bo, shared) = remote_pair();
+    let shared = Path::new(&shared);
+    let run = run_with_token(&ana, &token("a"));
+    let before = stored(shared);
+    let lock = shared.join("lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+
+    fails(&ana, &["push", "--with-edits", &run]);
+    assert_eq!(objects_holding(shared, token("a").as_bytes()), 0);
+    assert_eq!(stored(shared), before);
+
+    fs::remove_dir(&lock).unwrap();
+    ok(&ana, &["push", "--with-edits", &run]);
+    ok(&bo, &["fetch"]);
+    ok(&bo, &["checkout", &run]);
+    assert_eq!(
+        fs::read_to_string(bo.join("config.yaml")).unwrap(),
+        format!("hub_token: {}\n", token("a"))
+    );
+}
+
+#[test]
 fn a_remote_that_does_not_answer_is_not_taken_for_kept_edits() {
     let (dir, ana, bo, shared) = remote_pair();
     let run = run_with_token(&ana, &token("a"));
