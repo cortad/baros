@@ -90,13 +90,20 @@ pub enum Command {
         #[arg(short, long)]
         force: bool,
     },
-    /// Check out a branch, a version or the outputs of a run
+    /// Check out a branch, a version or the outputs of a run, or only some of its files
+    ///
+    /// With paths after `--`, only those files and directories are written and staged, and
+    /// only their chunks are downloaded from a remote; HEAD and the other files stay as they
+    /// are. Files the version lacks in a directory named are left alone.
     Checkout {
         /// A branch, a revision or a run id
         rev: String,
         /// Discard changes to tracked files, and replace untracked files in the way
         #[arg(short, long)]
         force: bool,
+        /// Only these files or directories, after `--`
+        #[arg(last = true, value_name = "path")]
+        paths: Vec<String>,
     },
     /// List, create or delete tags, which name a version
     Tag {

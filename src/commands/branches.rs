@@ -126,7 +126,7 @@ pub fn checkout(repo: &Repo, rev: &str, local: Local) -> Result<()> {
 }
 
 /// The run `rev` names, unless a tag of that name comes first, as it does for every command.
-fn named_run(repo: &Repo, rev: &str) -> Result<Option<Run>> {
+pub(super) fn named_run(repo: &Repo, rev: &str) -> Result<Option<Run>> {
     let names_run = check_run_id(rev).is_ok()
         && repo.read_ref(&format!("refs/runs/{rev}"))?.is_some()
         && repo.read_ref(&format!("refs/tags/{rev}"))?.is_none();

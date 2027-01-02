@@ -57,7 +57,10 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             create,
             force,
         } => branches::switch(&open()?, &branch, create, local(force))?,
-        Command::Checkout { rev, force } => branches::checkout(&open()?, &rev, local(force))?,
+        Command::Checkout { rev, force, paths } if !paths.is_empty() => {
+            files::checkout_paths(&open()?, &cwd, &rev, &paths, local(force))?
+        }
+        Command::Checkout { rev, force, .. } => branches::checkout(&open()?, &rev, local(force))?,
         Command::Tag { name, rev, delete } => {
             branches::tag(&open()?, name.as_deref(), rev.as_deref(), delete)?
         }

@@ -78,18 +78,56 @@ pub fn checkout(
     if keep && !status.is_clean() {
         bail!("your working tree has changes; {}", local.refusal());
     }
-    let index = Index::load(repo)?;
-    let current = index.snapshot();
+    let current = Index::load(repo)?.snapshot();
     let removals: Vec<&String> = current
         .keys()
         .filter(|p| !target.contains_key(*p))
         .collect();
     let changed: HashSet<&String> = status.unstaged.iter().map(|(_, p)| p).collect();
-    let mut writes: Vec<(&String, &Leaf)> = target
+    let writes: Vec<(&String, &Leaf)> = target
         .iter()
         .filter(|(p, leaf)| current.get(*p) != Some(leaf) || changed.contains(p))
         .collect();
-    let way = in_the_way(repo, &writes, &current, &removals, local)?;
+    let plan = Plan {
+        status: &status,
+        current: &current,
+        removals,
+        writes,
+    };
+    apply(repo, plan, local, || local.partway(repo), then)
+}
+
+/// What a checkout changes in the working tree, worked out under [`Repo::lock_worktree`].
+pub(super) struct Plan<'a> {
+    /// The working tree as it was seen, under the same lock.
+    pub status: &'a Status,
+    /// The files the index holds.
+    pub current: &'a Snapshot,
+    /// Tracked files to remove.
+    pub removals: Vec<&'a String>,
+    /// Files to write, tracked or not.
+    pub writes: Vec<(&'a String, &'a Leaf)>,
+}
+
+/// Carries out `plan`, then records it in the index and runs `then` under the lock that saves
+/// it. A write that fails leaves the files written so far recorded, and the error says
+/// `partway`.
+pub(super) fn apply(
+    repo: &Repo,
+    plan: Plan,
+    local: Local,
+    partway: impl FnOnce() -> String,
+    then: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let Plan {
+        status,
+        current,
+        removals,
+        mut writes,
+    } = plan;
+    let keep = local != Local::Discard;
+    let removed: HashSet<&String> = removals.iter().copied().collect();
+    let way = in_the_way(repo, &writes, current, &removals, local)?;
     let kept: HashSet<&str> = way.kept.iter().map(|(path, _)| path.as_str()).collect();
     writes.retain(|(path, _)| !kept.contains(path.as_str()));
     for path in removals
@@ -100,7 +138,7 @@ pub fn checkout(
         refuse_links(&repo.root, path)?;
     }
     let unchanged = |path: &str| -> Result<()> {
-        if keep && !as_seen(repo, &status, path)? {
+        if keep && !as_seen(repo, status, path)? {
             bail!(
                 "{} changed during the checkout; look at it, then run the command again",
                 clean(path)
@@ -144,16 +182,8 @@ pub fn checkout(
     repo.store.persist()?;
     let _lock = repo.lock()?;
     let mut next = Index::load(repo)?;
-    next.entries.retain(|p, _| target.contains_key(p));
-    for (path, stat) in &way.kept {
-        next.entries.insert(
-            path.clone(),
-            Entry {
-                leaf: target[path],
-                stat: *stat,
-            },
-        );
-    }
+    next.entries.retain(|p, _| !removed.contains(p));
+    next.entries.extend(way.kept);
     let mut failed = None;
     for (&(path, leaf), result) in writes.iter().zip(written) {
         match result {
@@ -166,7 +196,7 @@ pub fn checkout(
     }
     if let Some(e) = failed {
         next.save(repo)?;
-        return Err(e.context(local.partway(repo)));
+        return Err(e.context(partway()));
     }
     next.save(repo)?;
     then()
@@ -193,7 +223,7 @@ fn as_seen(repo: &Repo, status: &Status, path: &str) -> Result<bool> {
 struct Way {
     /// Untracked files that already hold what the target puts there, with the stat data read
     /// before they were hashed. They stay as they are and the index takes them over.
-    kept: Vec<(String, Stat)>,
+    kept: Vec<(String, Entry)>,
     /// Untracked files that `--force` replaces: at a path the target writes, or at a directory
     /// on the way to one.
     replaced: Vec<String>,
@@ -250,7 +280,8 @@ fn in_the_way(
             Ok(_) if current.contains_key(path) => {}
             Ok(meta) if meta.is_file() => {
                 if is_exec(&meta) == leaf.exec && hash(repo, path)? == leaf.content {
-                    way.kept.push((path.clone(), Stat::of(&meta)));
+                    let stat = Stat::of(&meta);
+                    way.kept.push((path.clone(), Entry { leaf: *leaf, stat }));
                 } else {
                     blocker = Some(path.clone());
                 }

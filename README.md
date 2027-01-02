@@ -126,6 +126,12 @@ baros push
 Back on your laptop, clone once with `baros clone s3://bucket/experiments`.
 After that, `baros fetch` brings down the history and run records.
 You can compare experiments without downloading the weights.
+To take one file of a run, name it after `--`. Only that file is
+downloaded.
+
+```sh
+baros checkout <run> -- checkpoints/config.json
+```
 
 [Remote setup](docs/guide.md#remotes) · [What gets shared](docs/guide.md#what-gets-shared)
 
@@ -170,7 +176,7 @@ Saving a new version of a 1 GiB model after a small edit.
 - **Training from scratch.** When every weight changes, chunk sharing offers little benefit.
 - **Experiment tracking.** baros records metrics and compares runs in the terminal. There are no metric charts, Python API or built-in W&B and MLflow integrations.
 - **Distributed training.** baros records the command you launch. It has no special knowledge of ranks or sharded checkpoints.
-- **Storage.** Checkout restores a whole version. There are no retention rules, garbage collection or Hugging Face Hub remotes and exports.
+- **Storage.** There are no retention rules, garbage collection or Hugging Face Hub remotes and exports.
 - **Notebooks.** baros versions notebook files without a notebook-specific diff.
 - **Platforms.** Linux and macOS. No Windows build.
 
