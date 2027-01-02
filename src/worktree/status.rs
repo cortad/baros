@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
+use std::io::ErrorKind;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
-use super::hash;
 use super::scan::scan;
+use crate::chunk;
 use crate::index::{Index, Stat, is_exec};
 use crate::object::FileRef;
 use crate::pool;
@@ -25,6 +26,9 @@ pub struct Status {
     /// Differences between the index and the files on disk.
     pub unstaged: Vec<(Change, String)>,
     pub untracked: Vec<String>,
+    /// Tracked files that changed on disk but that this user may not read, so whether their
+    /// contents changed is unknown.
+    pub unreadable: Vec<String>,
     /// The stat data of every file seen on disk, tracked or not, for telling later whether it
     /// changed since.
     pub seen: BTreeMap<String, Stat>,
@@ -32,7 +36,7 @@ pub struct Status {
 
 impl Status {
     pub fn is_clean(&self) -> bool {
-        self.staged.is_empty() && self.unstaged.is_empty()
+        self.staged.is_empty() && self.unstaged.is_empty() && self.unreadable.is_empty()
     }
 }
 
@@ -41,6 +45,7 @@ enum Seen {
     Refreshed(Stat, FileRef),
     Modified,
     Untracked,
+    Unreadable,
 }
 
 pub fn status(repo: &Repo) -> Result<Status> {
@@ -58,7 +63,11 @@ pub fn status(repo: &Repo) -> Result<Status> {
         if index.is_fresh(entry, &stat) {
             return Ok(Seen::Same);
         }
-        let content = hash(repo, path)?;
+        let content = match File::open(repo.root.join(path)) {
+            Ok(file) => chunk::digest(file, |_, _| Ok(()))?,
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Ok(Seen::Unreadable),
+            Err(e) => return Err(e).with_context(|| format!("cannot read {path}")),
+        };
         Ok(if content == entry.leaf.content {
             Seen::Refreshed(stat, content)
         } else {
@@ -80,6 +89,7 @@ pub fn status(repo: &Repo) -> Result<Status> {
             Seen::Refreshed(stat, content) => refreshed.push((path.clone(), stat, content)),
             Seen::Modified => status.unstaged.push((Change::Modified, path.clone())),
             Seen::Untracked => status.untracked.push(path.clone()),
+            Seen::Unreadable => status.unreadable.push(path.clone()),
         }
     }
     for path in index.entries.keys().filter(|p| !found.contains_key(*p)) {

@@ -1,7 +1,8 @@
 mod common;
 
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
 use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, Command, Stdio};
@@ -195,6 +196,46 @@ fn staging_nothing_and_ignored_files() {
     assert!(ok(&r.root, &["status"]).contains("working tree clean"));
     let err = fails(&r.root, &["log", "nope"]);
     assert!(err.contains("see `baros branch`"), "{err}");
+}
+
+#[test]
+fn status_lists_the_rest_when_one_file_cannot_be_read() {
+    let r = repo();
+    for name in ["a", "b", "c"] {
+        fs::write(r.root.join(name), name).unwrap();
+    }
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Three files"]);
+    ok(&r.root, &["branch", "other"]);
+    fs::write(r.root.join("a"), "changed").unwrap();
+    let b = r.root.join("b");
+    fs::set_permissions(&b, Permissions::from_mode(0o000)).unwrap();
+    if fs::read(&b).is_ok() {
+        return; // root reads every file
+    }
+
+    let long = ok(&r.root, &["status"]);
+    assert!(long.contains("modified: a"), "{long}");
+    assert!(long.contains("cannot tell what changed:\n\tb\n"), "{long}");
+    assert!(!long.contains("working tree clean"), "{long}");
+    let short = baros(&r.root, &["status", "-s"]);
+    assert!(short.status.success());
+    assert_eq!(String::from_utf8_lossy(&short.stdout), " M a\n");
+    let warned = String::from_utf8_lossy(&short.stderr);
+    assert!(
+        warned.contains("cannot read b: permission denied"),
+        "{warned}"
+    );
+
+    fs::write(r.root.join("a"), "a").unwrap();
+    let refused = fails(&r.root, &["switch", "other"]);
+    assert!(
+        refused.contains("your working tree has changes"),
+        "{refused}"
+    );
+    said(&r.root, &["switch", "--force", "other"]);
+    assert_eq!(fs::read_to_string(&b).unwrap(), "b");
+    assert!(ok(&r.root, &["status"]).contains("working tree clean"));
 }
 
 #[test]

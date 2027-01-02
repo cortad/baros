@@ -84,7 +84,12 @@ pub fn checkout(
         .keys()
         .filter(|p| !target.contains_key(*p))
         .collect();
-    let changed: HashSet<&String> = status.unstaged.iter().map(|(_, p)| p).collect();
+    let changed: HashSet<&String> = status
+        .unstaged
+        .iter()
+        .map(|(_, p)| p)
+        .chain(&status.unreadable)
+        .collect();
     let mut writes: Vec<(&String, &Leaf)> = target
         .iter()
         .filter(|(p, leaf)| current.get(*p) != Some(leaf) || changed.contains(p))
