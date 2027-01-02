@@ -2,6 +2,26 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Upgrading
+
+- Before anyone runs `baros gc --remote` on a remote, upgrade every machine that pushes to it. A push from 0.3.0 or earlier ignores the gc's lease and can lose objects to a gc running at the same time, and sends back the runs gc deleted there.
+- Every command now holds a shared lock on `.baros/gc.lock` for as long as it runs, and `baros gc` takes it alone. A command started during a gc waits for it to finish. baros 0.3.0 and earlier take no such lock, so run `baros gc` in a repository only while no older baros uses it. A user who cannot write to `.baros` still reads the repository, without the lock.
+- `--take-over` also replaces a remote's gc lease that is corrupt, which pushes refuse until then.
+
+### Added
+
+- `baros gc` frees the space of objects that nothing reaches any more: no branch, tag, remote-tracking branch or run, and no HEAD or index of any working tree. It shows what it would delete and deletes nothing without `--apply`.
+- `--keep-last <n>` and `--keep-best <metric>` (or `--keep-best=-<metric>` for the largest) delete every run with outputs except the newest n and the best by each metric first. Runs without outputs are always kept, and so is a run whose deletion `baros runs --delete` would refuse because a branch or tag reaches its uncommitted edits.
+- A chunk stored as a delta against a version that gc deletes is stored whole first, and on the disk before anything is deleted.
+- `baros gc --remote <name>` does the same on a remote, under a lease that pushes respect. Each run it deletes leaves a marker under `deleted/runs/` on the remote: a push does not send such a run back, a fetch does not bring it in, and both name the runs here that were deleted there. `--take-over` takes the lease of a gc that was stopped.
+- In one run on a Mac with release builds: 20 runs keeping an 8 MiB model each went from 160.0 MiB to 32.0 MiB with `--keep-last 3 --keep-best loss`, in 9 ms for the dry run and 56 ms to apply. On a directory remote holding the same runs, the same rule went from 160.0 MiB to 32.0 MiB in 259 ms, and a push from the same clone afterwards took 30 ms and sent none of the 16 deleted runs back. Ten 16 MiB checkpoints added one after another, with the fifth and tenth committed, went from 117.5 MiB to 32.0 MiB in 108 ms: 21 chunks were stored whole again, adding 21 MiB, and both committed versions read back unchanged.
+
+### Changed
+
+- A push reads the remote's gc lease before it sends anything and refuses while a gc runs there. If a gc started while the push was sending, the push waits for it to finish once its refs are written, then sends again whatever the gc removed.
+
 ## 0.3.0
 
 ### Upgrading

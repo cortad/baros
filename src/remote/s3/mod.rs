@@ -159,6 +159,30 @@ impl Bucket {
         Ok(Some((bytes, etag)))
     }
 
+    /// Hands each page of the listing of `prefix` to `page`, as the XML the bucket sent.
+    fn pages(&self, prefix: &str, mut page: impl FnMut(&str) -> Result<()>) -> Result<()> {
+        let full = format!("{}{prefix}", self.prefix);
+        let mut token: Option<String> = None;
+        loop {
+            let mut query = vec![("list-type", "2"), ("prefix", full.as_str())];
+            if let Some(token) = &token {
+                query.push(("continuation-token", token));
+            }
+            let mut response = self.send("GET", &self.url(None, &query), &[], b"")?;
+            check(&mut response, &format!("list {prefix}"))?;
+            let xml = response
+                .body_mut()
+                .with_config()
+                .limit(64 << 20)
+                .read_to_string()?;
+            page(&xml)?;
+            token = tags(&xml, "NextContinuationToken").next();
+            if tags(&xml, "IsTruncated").next().as_deref() != Some("true") || token.is_none() {
+                return Ok(());
+            }
+        }
+    }
+
     /// Writes `key` unless it exists. Returns whether this call created it.
     fn put_if_absent(&self, key: &str, bytes: &[u8]) -> Result<bool> {
         self.conditional_put(key, bytes, ("if-none-match", "*"))
@@ -209,29 +233,23 @@ impl Remote for Bucket {
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<String>> {
-        let full = format!("{}{prefix}", self.prefix);
         let mut keys = Vec::new();
-        let mut token: Option<String> = None;
-        loop {
-            let mut query = vec![("list-type", "2"), ("prefix", full.as_str())];
-            if let Some(token) = &token {
-                query.push(("continuation-token", token));
-            }
-            let mut response = self.send("GET", &self.url(None, &query), &[], b"")?;
-            check(&mut response, &format!("list {prefix}"))?;
-            let xml = response
-                .body_mut()
-                .with_config()
-                .limit(64 << 20)
-                .read_to_string()?;
+        self.pages(prefix, |xml| {
             keys.extend(
-                tags(&xml, "Key").filter_map(|k| k.strip_prefix(&self.prefix).map(str::to_owned)),
+                tags(xml, "Key").filter_map(|k| k.strip_prefix(&self.prefix).map(str::to_owned)),
             );
-            token = tags(&xml, "NextContinuationToken").next();
-            if tags(&xml, "IsTruncated").next().as_deref() != Some("true") || token.is_none() {
-                return Ok(keys);
-            }
-        }
+            Ok(())
+        })?;
+        Ok(keys)
+    }
+
+    fn list_sized(&self, prefix: &str) -> Result<Vec<(String, u64)>> {
+        let mut keys = Vec::new();
+        self.pages(prefix, |xml| {
+            keys.extend(sized(xml, &self.prefix).with_context(|| format!("cannot list {prefix}"))?);
+            Ok(())
+        })?;
+        Ok(keys)
     }
 
     fn swap(&self, key: &str, old: Option<&[u8]>, new: &[u8]) -> Result<bool> {
@@ -293,8 +311,35 @@ fn is_aws(host: &str) -> bool {
     name.ends_with(".amazonaws.com") || name.ends_with(".amazonaws.com.cn")
 }
 
+/// The key below `prefix` and the size of each object a page of a listing names.
+fn sized(xml: &str, prefix: &str) -> Result<Vec<(String, u64)>> {
+    let mut out = Vec::new();
+    for contents in elements(xml, "Contents") {
+        let key = tags(contents, "Key").next();
+        let size = tags(contents, "Size").next().and_then(|s| s.parse().ok());
+        let (Some(key), Some(size)) = (key, size) else {
+            bail!("the bucket listed an object without a key or a size");
+        };
+        if let Some(key) = key.strip_prefix(prefix) {
+            out.push((key.to_owned(), size));
+        }
+    }
+    Ok(out)
+}
+
 /// The text of every `<name>` element, with XML's escapes undone.
 fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = String> + 'a {
+    elements(xml, name).map(|text| {
+        text.replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'")
+            .replace("&amp;", "&")
+    })
+}
+
+/// The raw text inside every `<name>` element.
+fn elements<'a>(xml: &'a str, name: &str) -> impl Iterator<Item = &'a str> + 'a {
     let (open, close) = (format!("<{name}>"), format!("</{name}>"));
     let mut rest = xml;
     std::iter::from_fn(move || {
@@ -302,13 +347,7 @@ fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = String> + 'a {
         let end = start + rest[start..].find(&close)?;
         let text = &rest[start..end];
         rest = &rest[end + close.len()..];
-        Some(
-            text.replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&amp;", "&"),
-        )
+        Some(text)
     })
 }
 
@@ -345,5 +384,17 @@ mod tests {
             ["p/refs/heads/main", "p/refs/runs/k3x9&"]
         );
         assert_eq!(tags(xml, "IsTruncated").next().as_deref(), Some("false"));
+    }
+
+    #[test]
+    fn reads_sizes_from_list_responses() {
+        let xml = "<ListBucketResult><Contents><Key>p/objects/ab/c&amp;d</Key><Size>42</Size></Contents>\
+                   <Contents><Key>elsewhere/x</Key><Size>1</Size></Contents></ListBucketResult>";
+        assert_eq!(
+            sized(xml, "p/").unwrap(),
+            [("objects/ab/c&d".to_owned(), 42)]
+        );
+        let sizeless = "<Contents><Key>p/objects/ab/cd</Key></Contents>";
+        assert!(sized(sizeless, "p/").is_err());
     }
 }

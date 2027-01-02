@@ -2,8 +2,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Once;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Once, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
@@ -22,6 +22,8 @@ use crate::store::Store;
 
 pub const DIR: &str = ".baros";
 
+const GC_LOCK: &str = "gc.lock";
+
 pub struct Repo {
     /// The working tree.
     pub root: PathBuf,
@@ -32,6 +34,7 @@ pub struct Repo {
     /// What all working trees share: objects, refs, runs and the configuration.
     pub common: PathBuf,
     pub store: Store,
+    in_use: OnceLock<Lock>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -98,12 +101,44 @@ impl Repo {
 
     fn at(root: PathBuf) -> Repo {
         let dir = root.join(DIR);
+        Repo::with(root, dir.clone(), dir)
+    }
+
+    fn with(root: PathBuf, dir: PathBuf, common: PathBuf) -> Repo {
         Repo {
-            store: Store::new(dir.join("objects")),
-            common: dir.clone(),
+            store: Store::new(common.join("objects")),
+            common,
             dir,
             root,
+            in_use: OnceLock::new(),
         }
+    }
+
+    /// Keeps `baros gc` from starting until this value is dropped. Every command that reads or
+    /// writes the repository holds it: a run writes the tree it starts on hours before the
+    /// record that names it, and an add stores chunks before the index names them, so gc
+    /// can only tell what is unreachable while nothing else runs. Waits for a gc in progress.
+    /// A user who may not create the lock file cannot write the repository either, so such a
+    /// user reads it without the lock.
+    pub fn hold_objects(&self) -> Result<()> {
+        if self.in_use.get().is_none() {
+            let lock = Lock::wait_shared(&self.common.join(GC_LOCK), || {
+                let _ = writeln!(std::io::stderr(), "waiting for baros gc to finish");
+            })?;
+            if let Some(lock) = lock {
+                let _ = self.in_use.set(lock);
+            }
+        }
+        Ok(())
+    }
+
+    /// The repository to this process alone, for `baros gc`, or an error once other baros
+    /// commands have held it for `patience`.
+    pub fn own_objects(&self, patience: Duration) -> Result<Lock> {
+        Lock::within(&self.common.join(GC_LOCK), patience)?.context(
+            "other baros commands are using this repository, and gc runs only while nothing \
+             else does; a `baros run` holds it until its command ends. Run gc again once they finish",
+        )
     }
 
     /// Serializes every change to refs, HEAD and the index. Writers hold it for milliseconds:

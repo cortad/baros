@@ -1,16 +1,20 @@
+mod collect;
+mod deleted;
 mod dir;
 mod fetch;
 mod fill;
 mod graph;
+mod lease;
 mod push;
 mod s3;
 mod sent;
 mod withheld;
 
+pub use collect::collect;
 pub use fetch::{Fetched, clone, fetch, merge_fetched};
 pub use fill::{fill, fill_lists};
 pub use push::push;
-pub use withheld::refuse_delete;
+pub use withheld::{delete_blocker, refuse_delete};
 
 use std::path::Path;
 
@@ -37,6 +41,8 @@ pub trait Remote: Sync {
     fn exists(&self, key: &str) -> Result<bool>;
     /// Every key that starts with `prefix`.
     fn list(&self, prefix: &str) -> Result<Vec<String>>;
+    /// Like [`Remote::list`], with the size of each key's bytes.
+    fn list_sized(&self, prefix: &str) -> Result<Vec<(String, u64)>>;
     /// Sets `key` to `new` only if it holds `old` right now (`None`: if it does not exist).
     /// Returns false when another writer got there first. This is how refs move: every writer
     /// that lost the race learns it, and no update is ever silently overwritten.

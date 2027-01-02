@@ -74,6 +74,18 @@ impl Remote for Dir {
         Ok(files_below(&self.root, prefix)?)
     }
 
+    fn list_sized(&self, prefix: &str) -> Result<Vec<(String, u64)>> {
+        let mut out = Vec::new();
+        for key in self.list(prefix)? {
+            match fs::metadata(self.root.join(&key)) {
+                Ok(meta) => out.push((key, meta.len())),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e).with_context(|| format!("cannot read {key}")),
+            }
+        }
+        Ok(out)
+    }
+
     fn swap(&self, key: &str, old: Option<&[u8]>, new: &[u8]) -> Result<bool> {
         self.pending
             .flush()

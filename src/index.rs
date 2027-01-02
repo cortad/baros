@@ -3,6 +3,7 @@ use std::fmt::Write;
 use std::fs::{self, File, Metadata};
 use std::io::{self, Read, Seek, Write as _};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
@@ -56,7 +57,12 @@ pub struct Index {
 
 impl Index {
     pub fn load(repo: &Repo) -> Result<Index> {
-        let mut file = match File::open(repo.dir.join("index")) {
+        Index::load_in(&repo.dir)
+    }
+
+    /// The index of the working tree whose HEAD and index are in `dir`.
+    pub fn load_in(dir: &Path) -> Result<Index> {
+        let mut file = match File::open(dir.join("index")) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 return Ok(Index {

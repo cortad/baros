@@ -164,6 +164,32 @@ proptest! {
     }
 
     #[test]
+    fn a_delta_header_read_alone_agrees_with_the_whole_frame(
+        seed: u64,
+        len in 1usize..64 << 10,
+        offset in 0u64..1 << 40,
+        at: usize,
+        byte: u8,
+        damage: bool,
+    ) {
+        let chunk = noise(len, seed);
+        let base = Base { kind: Kind::List, id: Id::of(&seed.to_le_bytes()), offset, len };
+        let mut frame = delta::encode(&chunk, &base, &noise(len, !seed)).unwrap();
+        if damage {
+            let at = at % frame.len();
+            frame[at] = byte;
+        }
+        let head = delta::header(&frame[..delta::HEADER_LEN]).ok();
+        prop_assert_eq!(head, delta::header(&frame).ok());
+        if let Ok(parsed) = Frame::parse(&frame) {
+            prop_assert_eq!(head, Some((parsed.base, parsed.len)));
+        }
+        if !damage {
+            prop_assert_eq!(delta::header(&frame).unwrap(), (base, len));
+        }
+    }
+
+    #[test]
     fn commits_decode_to_what_was_encoded(
         tree: [u8; 32],
         parents in vec(any::<[u8; 32]>(), 0..3),

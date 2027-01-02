@@ -13,7 +13,6 @@ use anyhow::{Context, Result};
 use super::{DIR, Head, Repo, read_head};
 use crate::fs::write_atomic_in;
 use crate::lock::Lock;
-use crate::store::Store;
 
 const WORKTREES: &str = "worktrees";
 
@@ -84,12 +83,7 @@ impl Repo {
     /// if none is there, so an add from another repository cannot take the directory over.
     pub fn add_worktree(&self, root: &Path, head: &Head) -> Result<Repo> {
         let dir = self.claim_dir(root)?;
-        let added = Repo {
-            root: root.to_owned(),
-            dir,
-            common: self.common.clone(),
-            store: Store::new(self.common.join("objects")),
-        };
+        let added = Repo::with(root.to_owned(), dir, self.common.clone());
         let made = write_atomic_in(&added.dir.join("root"), &line(root), true)
             .map_err(anyhow::Error::from)
             .and_then(|()| added.set_head(head))
@@ -175,12 +169,7 @@ pub(super) fn open(root: &Path, marker: &Path) -> Result<Repo> {
         let _lock = Lock::acquire(&common.join("lock"))?;
         write_atomic_in(&dir.join("root"), &line(root), true)?;
     }
-    Ok(Repo {
-        root: root.to_owned(),
-        store: Store::new(common.join("objects")),
-        dir,
-        common,
-    })
+    Ok(Repo::with(root.to_owned(), dir, common))
 }
 
 fn line(path: &Path) -> Vec<u8> {

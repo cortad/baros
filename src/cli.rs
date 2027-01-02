@@ -166,6 +166,37 @@ pub enum Command {
         #[arg(short, long, value_name = "run", num_args = 1.., conflicts_with_all = ["rev", "sort"])]
         delete: Vec<String>,
     },
+    /// Delete the runs a retention rule leaves out, then every object nothing reaches any more
+    ///
+    /// Shows what it would delete and deletes nothing without --apply. A rule applies to runs
+    /// that kept outputs: runs without outputs are never deleted by it. Objects stay while a
+    /// branch, tag, remote-tracking branch, run, working tree's HEAD or index reaches them. A
+    /// chunk stored as a delta against a version that goes is stored whole first.
+    ///
+    /// Here, gc runs only while no other baros command uses the repository, and stops if one
+    /// still does after ten seconds. With --remote it works on the remote instead, under a lease that pushes
+    /// from baros 0.3.1 and later respect, and marks each run it deletes so those pushes do
+    /// not send it back and fetches do not bring it in. Pushes from earlier versions ignore
+    /// both, so upgrade every machine that pushes there first.
+    Gc {
+        /// Keep the newest <count> runs that kept outputs
+        #[arg(long, value_name = "count")]
+        keep_last: Option<usize>,
+        /// Keep the run with outputs that did best by a metric, smallest first, or largest
+        /// first with a leading -, as in --keep-best=-accuracy; repeat it for several metrics
+        #[arg(long, value_name = "metric", allow_hyphen_values = true)]
+        keep_best: Vec<String>,
+        /// Work on this remote instead of here
+        #[arg(long, value_name = "remote")]
+        remote: Option<String>,
+        /// Delete what gc shows
+        #[arg(long)]
+        apply: bool,
+        /// With --remote and --apply, take the lease of a gc on the remote that was stopped
+        /// before it finished; taking one from a gc still running can lose a push's objects
+        #[arg(long, requires_all = ["remote", "apply"])]
+        take_over: bool,
+    },
     /// Compare runs or versions side by side: parameters, metrics and files
     Compare {
         /// Runs or revisions; the first is the baseline the others are measured against

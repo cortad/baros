@@ -3,8 +3,8 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 
-use crate::compare::{self, all_runs, describe};
-use crate::object::{Outcome, Run, check_metric_name, check_run_id};
+use crate::compare::{self, all_runs, describe, rank};
+use crate::object::{Outcome, Run, check_run_id};
 use crate::output::{date, dim, duration, green, metrics, red};
 use crate::remote;
 use crate::repo::Repo;
@@ -120,26 +120,6 @@ pub fn runs(
         );
     }
     Ok(())
-}
-
-/// Orders runs by the metric `spec` names: smallest first, or largest first when it starts with
-/// `-`. Runs that did not report it, or reported NaN, follow in the order they had.
-fn rank<'a>(runs: &mut [&Run], spec: &'a str) -> Result<&'a str> {
-    let (name, largest_first) = match spec.strip_prefix('-') {
-        Some(name) => (name, true),
-        None => (spec, false),
-    };
-    check_metric_name(name)?;
-    let value = |run: &Run| run.metric(name).filter(|v| !v.is_nan());
-    if !runs.iter().any(|r| value(r).is_some()) {
-        bail!("no run here reported {name}; `baros show <run>` lists the metrics of a run");
-    }
-    runs.sort_by(|a, b| match (value(a), value(b)) {
-        (Some(x), Some(y)) if largest_first => y.total_cmp(&x),
-        (Some(x), Some(y)) => x.total_cmp(&y),
-        (x, y) => y.is_some().cmp(&x.is_some()),
-    });
-    Ok(name)
 }
 
 pub fn compare(repo: &Repo, args: &[String]) -> Result<()> {
