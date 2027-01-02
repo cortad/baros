@@ -94,6 +94,12 @@ pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
     let index = Index::load(repo)?;
     let found = scan::scan(repo, &index, specs)?;
     if found.is_empty() {
+        if let Some(why) = specs
+            .iter()
+            .find_map(|spec| scan::behind_link(&repo.root, spec))
+        {
+            bail!("{why}");
+        }
         bail!(
             "none of the outputs {} exist",
             crate::output::clean(&specs.join(", "))

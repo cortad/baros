@@ -139,15 +139,40 @@ fn file(
 /// as they are, so a dataset moved to another disk and linked back stays tracked, but nothing
 /// is ever written or deleted through it: that would change files outside the working tree.
 fn linked_dir(root: &Path, path: &str) -> Option<PathBuf> {
-    let mut dir = root.to_path_buf();
-    let parts: Vec<&str> = path.split('/').collect();
-    for part in &parts[..parts.len().saturating_sub(1)] {
-        dir.push(part);
-        if fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Some(dir);
+    let (dir, _) = path.rsplit_once('/')?;
+    first_link(root, dir).map(|link| root.join(link))
+}
+
+/// The first part of `path`, `path` itself included, that is a symbolic link.
+fn first_link<'a>(root: &Path, path: &'a str) -> Option<&'a str> {
+    let mut end = 0;
+    for part in path.split('/') {
+        end += part.len();
+        let prefix = &path[..end];
+        if fs::symlink_metadata(root.join(prefix)).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Some(prefix);
         }
+        end += 1;
     }
     None
+}
+
+/// Why the walk finds no files at `path`, when a symbolic link is the reason: the walk never
+/// follows one, so only files already tracked are read through it.
+pub(super) fn behind_link(root: &Path, path: &str) -> Option<String> {
+    let link = first_link(root, path)?;
+    Some(if link == path {
+        format!(
+            "{} is a symbolic link, which baros does not follow",
+            clean(path)
+        )
+    } else {
+        format!(
+            "{} is under {}, a symbolic link, and baros does not follow links to new files",
+            clean(path),
+            clean(link)
+        )
+    })
 }
 
 pub(super) fn refuse_links(root: &Path, path: &str) -> Result<()> {

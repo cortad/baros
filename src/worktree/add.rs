@@ -2,7 +2,7 @@ use std::fs::{self, Metadata};
 
 use anyhow::{Result, bail};
 
-use super::scan::scan;
+use super::scan::{behind_link, scan};
 use super::{Spec, covered, covers, deltas, store};
 use crate::index::{Entry, Index, Stat, is_exec};
 use crate::output::clean;
@@ -111,11 +111,11 @@ pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
 
 /// Why a path given to `add` matched nothing.
 fn unmatched(repo: &Repo, spec: &str) -> String {
+    if let Some(why) = behind_link(&repo.root, spec) {
+        return why;
+    }
     let shown = clean(spec);
     match fs::symlink_metadata(repo.root.join(spec)) {
-        Ok(meta) if meta.file_type().is_symlink() => {
-            format!("{shown} is a symbolic link, which baros does not track")
-        }
         Ok(_) => format!("{shown} is ignored by {}", super::IGNORE_FILE),
         Err(_) => format!("{shown} did not match any files"),
     }
