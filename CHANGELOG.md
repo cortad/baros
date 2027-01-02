@@ -2,25 +2,32 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.3.0
+
+### Upgrading
+
+- This release changes the repository format. Once 0.3.0 has stored a chunk as a delta, baros 0.2.x reports that chunk as missing, and `baros fetch` cannot bring back a version that was never pushed. To go back to 0.2.x, push from 0.3.0 first: a remote receives every chunk whole.
+- Remotes keep the 0.2.x format. 0.3.0 decodes every delta before it uploads it and stores whole what it fetches, so clones on 0.2.2 and 0.3.0 can share a remote.
+- To keep a repository readable by 0.2.x, run `baros config core.deltas false` in it before 0.3.0 stores anything there. It stops new deltas and leaves the ones already stored as they are.
+- From 0.2.1 or earlier, the 0.2.2 notes below apply as well.
 
 ### Added
 
 - A new version of a file of 256 KiB or more is stored as deltas against the previous version of the same path, when the delta takes at most 7/8 of the chunk. Each new chunk is XORed with the previous version's bytes at the same offset, split into four byte planes and compressed with zstd. Each delta is decoded and checked against the chunk's id before it is kept, and the chunk is stored whole if they differ. Reading a chunk decodes at most 16 deltas and checks the result against the chunk's id. Remotes still receive and store every object whole.
 - `baros config core.deltas false` stores every version whole.
 - A small edit to a large file now stores little more than the edit. In `cargo bench --bench commands` with a 64 MiB checkpoint, measured at 1e77b46 on a Mac, a 4 KiB edit stored 8 KiB instead of 1.4 MiB with 0.2.2.
-- `benches/checkpoints` trains a small GPT from scratch, saves a checkpoint every 100 steps as safetensors and as a PyTorch file, and measures what baros and git store for the series, plus git with LFS and DVC where they are installed, and how long commits and checkouts take. In one run on a Mac at 1e77b46, ten checkpoints took 41.8 MiB instead of 49.2 MiB with 0.2.2 as safetensors, and 128.2 MiB instead of 148.0 MiB as PyTorch files with Adam's state. git stored 45.8 MiB and 136.1 MiB. `BAROS_BENCH_SERIES=<dir>` keeps the checkpoints.
+- `benches/checkpoints` trains a small GPT from scratch, saves a checkpoint every 100 steps as safetensors and as a PyTorch file, and measures what baros and git store for the series, plus git with LFS and DVC where they are installed, and how long commits and checkouts take. In one run on a Mac at 1e77b46, ten checkpoints took 41.8 MiB instead of 49.2 MiB with 0.2.2 as safetensors, and 128.2 MiB instead of 148.0 MiB as PyTorch files with Adam's state. git stored 45.8 MiB and 136.1 MiB. git with LFS and DVC were not installed there and are not measured yet. `BAROS_BENCH_SERIES=<dir>` keeps the checkpoints.
 
 ### Changed
 
-- This release changes the repository format, so it ships as 0.3.0. Once it has stored a delta, baros 0.2.x reports those chunks as missing, and `baros fetch` cannot bring back a version that was never pushed. To go back to 0.2.x, push from 0.3.0 first: a remote receives every chunk whole.
 - Adding a new version of such a file takes longer, and so does checking one out. In the same run, a commit took 77 ms instead of 36 ms for safetensors and 177 ms instead of 66 ms for PyTorch files, and a checkout took 39 ms instead of 26 ms and 64 ms instead of 35 ms.
 
 ## 0.2.2
 
 ### Upgrading
 
-- Upgrade every clone to 0.2.2 before anyone pushes with it. A fetch or clone with 0.2.1 or earlier fails on a remote that holds a run pushed by 0.2.2 over an edited file of 256 KiB or more, because 0.2.2 keeps that file's chunk list off the remote.
+- Upgrade every clone to 0.2.2 before anyone pushes with it. A fetch or clone with 0.2.1 or earlier fails on a remote that holds a run pushed by 0.2.2 over an edited file stored in more than one chunk, as a file over 256 KiB can be and one over 4 MiB always is, because 0.2.2 keeps that file's chunk list off the remote.
+- A clone on 0.2.1 or earlier still sends its runs' uncommitted edits in full when it pushes.
 - Runs pushed with 0.2.1 or earlier carry their uncommitted edits on the remote in full, and no command removes them. If one of them held a credential, revoke it.
 
 ### Changed

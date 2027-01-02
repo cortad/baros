@@ -30,7 +30,7 @@ baros runs on Linux and macOS and ships as a single executable. Build the
 latest release from source with Cargo (Rust 1.89 or newer):
 
 ```sh
-cargo install --locked --git https://github.com/cortad/baros --tag v0.2.2
+cargo install --locked --git https://github.com/cortad/baros --tag v0.3.0
 ```
 
 To build the newest, unreleased code on `main` instead:
@@ -279,9 +279,10 @@ machine the run was made on. Someone who fetches the run sees its
 record and can compare it with other runs and versions; `compare` shows
 a large edited file's size and where its edits stayed. Checking the run
 out or merging it needs the edits, and so does a diff of an edited file
-of 256 KiB or more. Without them, the command fails with a message that
-names the run, the files, the machine they stayed on, and who can send
-them.
+stored in more than one chunk, as a file over 256 KiB can be and one
+over 4 MiB always is. Without them, the command fails with a message
+that names the run, the files, the machine they stayed on, and who can
+send them.
 
 To share the edits of one run, name it:
 
