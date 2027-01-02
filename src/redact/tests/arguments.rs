@@ -56,6 +56,10 @@ fn credentials_stay_out_of_run_records() {
             "run AWS_SECRET_ACCESS_KEY=x PGPASSWORD=y",
             "run AWS_SECRET_ACCESS_KEY=*** PGPASSWORD=***",
         ),
+        (
+            "run --apikey a --oauth b PRIVATEKEY=c --signing-key d",
+            "run --apikey *** --oauth *** PRIVATEKEY=*** --signing-key ***",
+        ),
     ];
     for (given, kept) in cases {
         assert_eq!(line(given), kept, "{given}");
@@ -110,6 +114,7 @@ fn hyperparameters_are_kept() {
         "docker run -v /data/tokenizers:/tokenizers image",
         "python train.py model.tokenizer=gpt2 trainer.max_tokens=4096 --author ana",
         "python eval.py --model s3://bucket/ckpt --num_key_value_heads 8 --pad_token_id 0",
+        "python train.py --monkey 3 --hotkey f5 turkey=1 --whiskey 2",
     ];
     for given in cases {
         assert_eq!(line(given), given);
