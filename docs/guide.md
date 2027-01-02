@@ -351,23 +351,38 @@ Inside a run, record a metric with `baros metric`.
 baros metric loss 0.31 --step 100
 ```
 
-Alternatively, append `name value [step]` to the file named by the
-`BAROS_METRICS` environment variable.
+From Python, use the `baros` package in [python/](../python/). It has
+no dependencies. It is not published on PyPI, so install it from this
+repository.
+
+```sh
+pip install "baros @ git+https://github.com/cortad/baros@v0.3.1#subdirectory=python"
+```
+
+```python
+import baros
+
+baros.log(loss=0.31, step=100)
+baros.log({"eval/loss": 0.42, "eval/accuracy": 0.87}, step=100)
+```
+
+Pass names that aren't Python identifiers, such as `eval/loss`, in a
+dict. The step is optional. Values are numbers, including NumPy
+scalars and one-element tensors; strings are refused. An invalid
+name, value or step raises an error and records nothing from that
+call.
+
+Outside `baros run`, `baros.log` records nothing and prints one
+warning, so the same script runs without baros.
+
+Any other program can append `name value [step]` to the file named by
+the `BAROS_METRICS` environment variable.
 
 ```sh
 echo "loss 0.31 100" >> "$BAROS_METRICS"
 ```
 
-For example, inside a Python training loop:
-
-```python
-import os
-
-with open(os.environ["BAROS_METRICS"], "a") as metrics:
-    print("loss", loss, step, file=metrics)
-```
-
-Any language that can append to a file can report metrics this way.
+Metric names are letters, digits and `_ - . / :`, up to 128 characters.
 baros keeps the full series and the last value of each metric.
 
 If any lines in `$BAROS_METRICS` could not be read, `baros run` prints
@@ -620,25 +635,17 @@ baros records the tracked files that went into the run and the
 outputs you asked it to keep.
 
 If you also want to rank the runs in baros, report the same metric
-through `$BAROS_METRICS` or `baros metric`.
+with [`baros.log`](#recording-metrics) alongside your existing logging
+code.
 
 ```python
-import os
+import baros
 
-def report_metric(name, value, step):
-    path = os.environ.get("BAROS_METRICS")
-    if path:
-        with open(path, "a") as metrics:
-            print(name, value, step, file=metrics)
+baros.log({"eval/loss": validation_loss}, step=step)
 ```
 
-Call it alongside your existing logging code.
-
-```python
-report_metric("eval/loss", validation_loss, step)
-```
-
-The environment check lets the same script run outside baros.
+Outside `baros run` the call records nothing, so the same script runs
+without baros.
 
 W&B and MLflow continue to receive whatever your script sends them.
 baros has no built-in integration with either tracker and doesn't

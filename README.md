@@ -155,7 +155,7 @@ Saving a new version of a 1 GiB model after a small edit.
 
 | If you use | Where baros fits |
 |---|---|
-| **W&B or MLflow** | Keep your tracker. Wrap the training script in `baros run` to keep its exact inputs and outputs. [Report metrics](docs/guide.md#recording-metrics) to baros separately. |
+| **W&B or MLflow** | Keep your tracker. Wrap the training script in `baros run` to keep its exact inputs and outputs. Report metrics to baros as well with `baros.log`. |
 | **Training checkpoints** | Add `-o checkpoints` to keep the directory with each run. Go back to an earlier run by ID. |
 | **PyTorch DDP or Slurm** | Wrap the launcher in `baros run`. Record the job as one experiment and push to shared storage. |
 | **Rented GPUs** | Before releasing the machine, commit your changes and push, or review them and push with `baros push --with-edits <run>`. Fetch the results on your laptop and check out the model you want. |
@@ -163,12 +163,29 @@ Saving a new version of a 1 GiB model after a small edit.
 | **Agents and parameter sweeps** | Start a working tree per experiment. Rank the runs by any reported metric and merge the one you want. |
 | **CI** | Clone the repository, check out a run and run your evaluation. Give the release a tag. |
 
+To report metrics from a Python training script, install the package
+in [python/](python/). It has no dependencies and is not on PyPI.
+
+```sh
+pip install "baros @ git+https://github.com/cortad/baros@v0.3.1#subdirectory=python"
+```
+
+```python
+import baros
+
+baros.log(loss=0.31, step=100)
+```
+
+Inside `baros run`, each call adds to the run's metrics. Elsewhere it
+records nothing and prints one warning. See
+[Recording metrics](docs/guide.md#recording-metrics).
+
 [Training examples](docs/guide.md#training-jobs) · [Agents and sweeps](docs/guide.md#agents-and-sweeps) · [CI](docs/guide.md#continuous-integration)
 
 ## Good to know
 
 - **Training from scratch.** When every weight changes, chunk sharing offers little benefit.
-- **Experiment tracking.** baros records metrics and compares runs in the terminal. There are no metric charts, Python API or built-in W&B and MLflow integrations.
+- **Experiment tracking.** baros records metrics and compares runs in the terminal. There are no metric charts or built-in W&B and MLflow integrations.
 - **Distributed training.** baros records the command you launch. It has no special knowledge of ranks or sharded checkpoints.
 - **Storage.** Checkout restores a whole version. There are no retention rules, garbage collection or Hugging Face Hub remotes and exports.
 - **Notebooks.** baros versions notebook files without a notebook-specific diff.

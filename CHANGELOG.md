@@ -2,6 +2,12 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- A Python package in `python/`: `import baros; baros.log(loss=0.31, step=100)` adds metrics to the run the script is in, as `baros metric` does, and accepts a dict for names such as `eval/loss`. Outside `baros run` it records nothing and prints one warning. An invalid name, value or step raises an error and records nothing from that call. It has no dependencies and is not published on PyPI: install it with `pip install "baros @ git+https://github.com/cortad/baros@v0.3.1#subdirectory=python"`. On a Mac, a call took 45 µs inside a run and 3.4 µs outside one.
+
 ## 0.3.0
 
 ### Upgrading
