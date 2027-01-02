@@ -1,6 +1,7 @@
 use std::ffi::CStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::unix::fs::FileExt;
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -116,19 +117,27 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     Ok(run)
 }
 
-/// Appends one value to the metrics of the run this process belongs to.
+/// Appends one value to the metrics of the run this process belongs to, on a line of its own
+/// even when a program before it left its last line unterminated.
 pub fn metric(name: &str, value: f64, step: Option<u64>) -> Result<()> {
     check_metric_name(name)?;
     let path = std::env::var_os(METRICS_ENV)
         .context("`baros metric` records into a run: start one with `baros run -- <command>`")?;
-    let line = match step {
-        Some(step) => format!("{name} {value} {step}\n"),
-        None => format!("{name} {value}\n"),
-    };
     let mut file = OpenOptions::new()
+        .read(true)
         .append(true)
         .open(&path)
         .context("the run this metric belongs to has ended")?;
+    let len = file.metadata()?.len();
+    let mut last = *b"\n";
+    if len > 0 {
+        file.read_exact_at(&mut last, len - 1)?;
+    }
+    let start = if last[0] == b'\n' { "" } else { "\n" };
+    let line = match step {
+        Some(step) => format!("{start}{name} {value} {step}\n"),
+        None => format!("{start}{name} {value}\n"),
+    };
     file.write_all(line.as_bytes())?;
     Ok(())
 }

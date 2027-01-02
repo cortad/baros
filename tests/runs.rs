@@ -78,6 +78,17 @@ fn unreadable_metric_lines_are_counted() {
     assert!(err.contains("acc 0.9"), "{err}");
 }
 
+/// Bug hunt #10: after `printf "acc 3" >> $BAROS_METRICS`, `baros metric q 1` made the line
+/// `acc 3q 1`, and both metrics were lost.
+#[test]
+fn a_metric_after_an_unterminated_line_starts_its_own() {
+    let r = repo();
+    let script = "printf 'acc 3' >> \"$BAROS_METRICS\"; baros metric q 1; baros metric q 2";
+    let said = said(&r.root, &["run", "--", "sh", "-c", script]);
+    assert!(!said.contains("ignored"), "{said}");
+    assert!(said.contains("acc 3  q 2"), "{said}");
+}
+
 #[test]
 fn metric_outside_a_run_says_how_to_start_one() {
     let r = repo();
