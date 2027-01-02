@@ -4,10 +4,11 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 
 use crate::compare::{self, all_runs, describe};
+use crate::id::Id;
 use crate::object::{Outcome, Run, check_metric_name, check_run_id};
 use crate::output::{date, dim, duration, green, metrics, red};
 use crate::remote;
-use crate::repo::Repo;
+use crate::repo::{Repo, check_ref_name};
 use crate::run::{self, Plan};
 use crate::worktree;
 
@@ -89,11 +90,11 @@ pub fn runs(
         }
         return Ok(());
     }
-    let on = rev.map(|r| repo.resolve(r)).transpose()?;
+    let on = rev.map(|r| On::of(repo, r)).transpose()?;
     let all = all_runs(repo)?;
     let mut runs: Vec<&Run> = all
         .iter()
-        .filter(|r| on.is_none() || r.version == on || r.output == on)
+        .filter(|r| on.as_ref().is_none_or(|on| on.holds(r)))
         .collect();
     let ranked = sort.map(|spec| rank(&mut runs, spec)).transpose()?;
     for run in runs.into_iter().take(max) {
@@ -120,6 +121,36 @@ pub fn runs(
         );
     }
     Ok(())
+}
+
+/// What `baros runs <rev>` lists: the runs started on a branch, when `rev` names one, or the
+/// runs that started from or produced a version.
+enum On {
+    Branch(String, Id),
+    Version(Id),
+}
+
+impl On {
+    fn of(repo: &Repo, rev: &str) -> Result<On> {
+        let commit = repo.resolve(rev)?;
+        let branch =
+            check_ref_name(rev).is_ok() && repo.read_ref(&format!("refs/heads/{rev}"))?.is_some();
+        Ok(if branch {
+            On::Branch(rev.to_owned(), commit)
+        } else {
+            On::Version(commit)
+        })
+    }
+
+    /// A run from before runs kept their branch counts for a branch the old way, by the commit
+    /// the branch points at.
+    fn holds(&self, run: &Run) -> bool {
+        let at = |commit: &Id| run.version == Some(*commit) || run.output == Some(*commit);
+        match (self, &run.branch) {
+            (On::Branch(name, _), Some(branch)) => branch == name,
+            (On::Branch(_, commit), None) | (On::Version(commit), _) => at(commit),
+        }
+    }
 }
 
 /// Orders runs by the metric `spec` names: smallest first, or largest first when it starts with
