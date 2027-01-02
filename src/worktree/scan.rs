@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fs::{self, Metadata};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
 use super::{IGNORE_FILE, Spec, covered, covers};
@@ -118,7 +120,7 @@ fn file(
     specs: &[Spec],
     entry: Result<DirEntry, ignore::Error>,
 ) -> Result<Option<(String, Metadata)>> {
-    let entry = entry?;
+    let entry = entry.map_err(|e| unreadable(root, e))?;
     if !entry.file_type().is_some_and(|t| t.is_file()) {
         return Ok(None);
     }
@@ -133,6 +135,51 @@ fn file(
         return Ok(None);
     }
     Ok(Some((path.to_owned(), entry.metadata()?)))
+}
+
+/// What the walk says when it cannot read part of the tree: the path once, relative to the
+/// root, the system's reason, and how to leave it out. The walk's own text names the absolute
+/// path twice.
+fn unreadable(root: &Path, e: ignore::Error) -> anyhow::Error {
+    let (Some(path), Some(io)) = (error_path(&e), e.io_error()) else {
+        return e.into();
+    };
+    let shown = path
+        .strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string();
+    anyhow!(
+        "cannot read {}: {}; to leave it out, list it in {IGNORE_FILE}",
+        clean(&shown),
+        os_reason(io)
+    )
+}
+
+/// The system's own words for an error, found below the layers that wrap it with a path.
+fn os_reason(io: &io::Error) -> String {
+    let mut cause: Option<&(dyn Error + 'static)> = Some(io);
+    while let Some(e) = cause {
+        let as_io = e.downcast_ref::<io::Error>();
+        if let Some(code) = as_io.and_then(io::Error::raw_os_error) {
+            return io::Error::from_raw_os_error(code).to_string();
+        }
+        cause = match as_io.and_then(io::Error::get_ref) {
+            Some(inner) => Some(inner),
+            None => e.source(),
+        };
+    }
+    io.kind().to_string()
+}
+
+fn error_path(e: &ignore::Error) -> Option<&Path> {
+    match e {
+        ignore::Error::WithPath { path, .. } => Some(path),
+        ignore::Error::WithDepth { err, .. } | ignore::Error::WithLineNumber { err, .. } => {
+            error_path(err)
+        }
+        _ => None,
+    }
 }
 
 /// The first directory on the way to `path` that is a symbolic link. Files below one are read
