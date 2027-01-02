@@ -130,6 +130,31 @@ fn checking_out_a_run_gives_back_the_files_it_ran_on() {
 }
 
 #[test]
+fn diff_sees_the_edits_of_a_run_without_outputs() {
+    let r = repo();
+    fs::write(r.root.join("train.py"), "lr = 1\n").unwrap();
+    fs::write(r.root.join("data.csv"), "x\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    fs::write(r.root.join("train.py"), "lr = 2\n").unwrap();
+    ok(&r.root, &["run", "--", "true"]);
+    let id = ok(&r.root, &["runs"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    let from_head = ok(&r.root, &["diff", "HEAD", &id]);
+    assert!(
+        from_head.starts_with("M train.py") && from_head.lines().count() == 1,
+        "{from_head}"
+    );
+    ok(&r.root, &["switch", "--force", "main"]);
+    let to_worktree = ok(&r.root, &["diff", &id]);
+    assert!(to_worktree.starts_with("M train.py"), "{to_worktree}");
+    assert_eq!(ok(&r.root, &["diff", &id, &id]), "");
+}
+
+#[test]
 fn a_token_in_the_message_is_masked_in_the_run_and_its_outputs() {
     let r = repo();
     let token = format!("hf_{}", "a".repeat(34));
