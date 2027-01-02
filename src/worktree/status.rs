@@ -4,7 +4,7 @@ use std::fs::Metadata;
 use anyhow::Result;
 
 use super::hash;
-use super::scan::scan;
+use super::scan::{self, scan};
 use crate::index::{Index, Stat, is_exec};
 use crate::object::FileRef;
 use crate::pool;
@@ -25,6 +25,8 @@ pub struct Status {
     /// Differences between the index and the files on disk.
     pub unstaged: Vec<(Change, String)>,
     pub untracked: Vec<String>,
+    /// Symbolic links to files, which no version can hold.
+    pub links: Vec<String>,
     /// The stat data of every file seen on disk, tracked or not, for telling later whether it
     /// changed since.
     pub seen: BTreeMap<String, Stat>,
@@ -45,7 +47,10 @@ enum Seen {
 
 pub fn status(repo: &Repo) -> Result<Status> {
     let index = Index::load(repo)?;
-    let found = scan(repo, &index, &[String::new()])?;
+    let scan::Found {
+        files: found,
+        links,
+    } = scan(repo, &index, &[String::new()])?;
     let files: Vec<(&String, &Metadata)> = found.iter().collect();
     let seen = pool::map(pool::cores(), &files, |&(path, meta)| -> Result<Seen> {
         let Some(entry) = index.entries.get(path) else {
@@ -71,6 +76,7 @@ pub fn status(repo: &Repo) -> Result<Status> {
             .iter()
             .map(|(path, meta)| (path.clone(), Stat::of(meta)))
             .collect(),
+        links,
         ..Status::default()
     };
     let mut refreshed = Vec::new();

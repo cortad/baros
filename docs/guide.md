@@ -299,6 +299,11 @@ that would do so stops before changing any files, even with `--force`.
 The error tells you which link to replace with the directory it
 points to.
 
+baros doesn't track symbolic links to files, such as a
+`latest.pt -> step-1000.pt` link beside checkpoints. `add` says which
+links it left out, and `status` lists them. A clone doesn't have them,
+so create them again where your scripts expect one.
+
 ## Experiments
 
 `baros run` takes a command and keeps a record of its execution.
