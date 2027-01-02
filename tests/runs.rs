@@ -176,6 +176,75 @@ fn outputs_that_never_appear_are_named_in_the_warning() {
 }
 
 #[test]
+fn a_run_keeps_its_log_and_environment_with_credentials_masked() {
+    let r = repo();
+    let token = format!("hf_{}", "b".repeat(34));
+    let script = format!(
+        "echo 'step 1 loss 0.5'; echo 'using {token}' >&2; printf 'bar 10%%\\rbar 100%%\\n'"
+    );
+    let out = command(&r.root, &["run", "--", "sh", "-c", &script])
+        .env("CUDA_VISIBLE_DEVICES", "0,1")
+        .env("HF_TOKEN", "hunter2")
+        .env("MY_PLAIN_SETTING", "hunter3")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let (stdout, stderr) = (
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    );
+    assert!(
+        stdout.starts_with("step 1 loss 0.5\nbar 10%\rbar 100%\n"),
+        "{stdout}"
+    );
+    assert!(stderr.starts_with(&format!("using {token}\n")), "{stderr}");
+    let noticed = |prefix: &str, name: &str| {
+        stderr
+            .lines()
+            .any(|l| l.starts_with(prefix) && l.contains(name))
+    };
+    assert!(
+        noticed("masked in the record: ", "HF_TOKEN")
+            && noticed("masked in the log: ", "a value shaped like an access token"),
+        "{stderr}"
+    );
+
+    let id = ok(&r.root, &["runs"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    let show = ok(&r.root, &["show", &id]);
+    assert!(
+        show.contains("env    CUDA_VISIBLE_DEVICES=0,1\n")
+            && show.contains("env    HF_TOKEN=***\n")
+            && !show.contains("MY_PLAIN_SETTING")
+            && show.contains(&format!("(baros show {id} --log)")),
+        "{show}"
+    );
+    let log = ok(&r.root, &["show", &id, "--log"]);
+    for line in ["step 1 loss 0.5\n", "using ***\n", "bar 10%\rbar 100%\n"] {
+        assert!(log.contains(line), "{log}");
+    }
+    for secret in [token.as_bytes(), b"hunter2", b"hunter3"] {
+        assert_eq!(objects_holding(&r.root.join(".baros"), secret), 0);
+    }
+
+    let shared = r.root.parent().unwrap().join("shared");
+    fs::write(r.root.join("a"), "a").unwrap();
+    ok(&r.root, &["add", "a"]);
+    ok(&r.root, &["commit", "-m", "A"]);
+    ok(
+        &r.root,
+        &["remote", "add", "origin", shared.to_str().unwrap()],
+    );
+    ok(&r.root, &["push"]);
+    let parent = r.root.parent().unwrap();
+    ok(parent, &["clone", shared.to_str().unwrap(), "copy"]);
+    assert_eq!(ok(&parent.join("copy"), &["show", &id, "--log"]), log);
+}
+
+#[test]
 fn a_command_that_cannot_start_leaves_nothing_behind() {
     let r = repo();
     assert!(fails(&r.root, &["run", "--", "/no/such/program"]).contains("cannot start"));

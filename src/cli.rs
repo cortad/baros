@@ -61,6 +61,9 @@ pub enum Command {
     Show {
         /// A run id or a revision; HEAD when left out
         target: Option<String>,
+        /// Print what the run's command wrote to its output and error instead
+        #[arg(long)]
+        log: bool,
     },
     /// List the files that differ between two versions, and how much of each is new
     Diff {
@@ -121,7 +124,9 @@ pub enum Command {
     /// credentials (--hf-token x, HF_TOKEN=x, Authorization: ..., a URL's password), cookies
     /// and values shaped like well-known access tokens. A secret with neither a name nor a
     /// known shape, such as a bare password argument, is kept as given, so pass such secrets
-    /// through the environment, which the record leaves out.
+    /// through the environment, of which the record keeps only device, distribution and Python
+    /// settings such as CUDA_VISIBLE_DEVICES. The record also keeps what the command printed,
+    /// with token shapes masked.
     Run {
         /// What the run sets out to find
         #[arg(short, long, default_value = "")]

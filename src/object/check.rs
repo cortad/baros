@@ -42,6 +42,17 @@ pub fn check_metric_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// An environment variable's name: letters, digits and `_`, not starting with a digit.
+pub fn check_env_name(name: &str) -> Result<()> {
+    let ok = name.len() <= 128
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !ok {
+        bail!("malformed environment variable name {name:?}");
+    }
+    Ok(())
+}
+
 /// A file or directory name that is safe to create inside a working tree.
 pub fn check_name(name: &str) -> Result<()> {
     let bad = name.is_empty()

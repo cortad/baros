@@ -51,10 +51,26 @@ pub fn redact(command: &[String], params: Vec<(String, String)>) -> Redacted {
 }
 
 impl Redacted {
-    /// `message` as the record keeps it. A message is prose, where a word such as `token` names
-    /// no credential, so only values shaped like access tokens are masked.
+    /// `message`, or a line the command printed, as the record keeps it. Such text is prose,
+    /// where a word such as `token` names no credential, so only values shaped like access
+    /// tokens are masked.
     pub fn message(&mut self, message: &str) -> String {
         let kept = mask_token_shapes(message, &mut self.masked);
+        dedup(&mut self.masked);
+        kept
+    }
+
+    /// An environment variable's value as the record keeps it: masked whole when its name marks
+    /// a credential, as `HF_TOKEN` does, and otherwise with URL passwords and token shapes
+    /// masked.
+    pub fn variable(&mut self, name: &str, value: &str) -> String {
+        let kept = if is_secret(name) {
+            self.masked.push(name.to_owned());
+            MASK.to_owned()
+        } else {
+            let kept = redact_userinfo(value, &mut self.masked);
+            mask_token_shapes(&kept, &mut self.masked)
+        };
         dedup(&mut self.masked);
         kept
     }

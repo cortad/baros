@@ -1,7 +1,12 @@
+mod capture;
+mod environment;
+pub mod log;
+
 use std::ffi::CStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -48,13 +53,18 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     fs::create_dir_all(&scratch)?;
     let metrics = scratch.join("metrics");
     File::create(&metrics)?;
+    let log_path = scratch.join("log");
+    let log_file = File::create(&log_path)?;
 
     let started = now_ms();
-    let spawned = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .env(RUN_ENV, &id)
-        .env(METRICS_ENV, &metrics)
-        .spawn();
+        .env(METRICS_ENV, &metrics);
+    let streams = capture::attach(&mut command);
+    let spawned = command.spawn();
+    drop(command);
     let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {
@@ -62,6 +72,7 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
             return Err(e).with_context(|| format!("cannot start {program}"));
         }
     };
+    let copying = streams.copy(&mut child, log_file);
     let forwarding = Forward::to(child.id() as i32);
     let status = child.wait()?;
     forwarding.child_ended();
@@ -71,10 +82,16 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
         (None, Some(signal)) => Outcome::Signaled(signal),
         (None, None) => Outcome::Exited(-1),
     };
+    if !copying.finish() {
+        note(format_args!(
+            "warning: the run's log is incomplete: it could not be written"
+        ));
+    }
 
     let (metrics, series) = read_metrics(repo, &metrics)?;
     let mut redacted = redact::redact(&plan.command, plan.params);
     let message = redacted.message(&message);
+    let environment = environment::recorded(&mut redacted);
     if !redacted.masked.is_empty() {
         note(format_args!(
             "masked in the record: {}",
@@ -105,8 +122,10 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
         outcome,
         command: redacted.command,
         params: redacted.params,
+        environment,
         metrics,
         series,
+        log: keep_log(repo, &log_path),
         message,
     };
     let record = repo.store.write(&run.encode())?;
@@ -186,6 +205,27 @@ fn read_metrics(repo: &Repo, path: &std::path::Path) -> Result<Metrics> {
     }
     let stored = chunk::digest(series.as_bytes(), |id, bytes| repo.store.insert(id, bytes))?;
     Ok((last, Some(stored)))
+}
+
+/// The run's log as the record keeps it. A log that cannot be stored costs the run its log
+/// only.
+fn keep_log(repo: &Repo, path: &Path) -> Option<FileRef> {
+    let mut redacted = redact::redact(&[], Vec::new());
+    let stored = log::store(repo, path, &mut redacted)
+        .inspect_err(|e| {
+            note(format_args!(
+                "warning: the run is recorded without its log: {e:#}"
+            ))
+        })
+        .ok()
+        .flatten();
+    if !redacted.masked.is_empty() {
+        note(format_args!(
+            "masked in the log: {}",
+            redacted.masked.join(", ")
+        ));
+    }
+    stored
 }
 
 /// Commits the run's snapshot with the requested outputs added, beside the branch: no branch

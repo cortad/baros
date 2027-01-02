@@ -72,9 +72,12 @@ pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node
                     .chain(run.output)
                     .map(|c| (c, Node::Commit)),
             );
-            if let Some(series) = run.series {
-                out.push((series.id, Node::of(series.kind)));
-            }
+            out.extend(
+                run.series
+                    .into_iter()
+                    .chain(run.log)
+                    .map(|file| (file.id, Node::of(file.kind))),
+            );
             out
         }
         Node::Chunk => Vec::new(),
