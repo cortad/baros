@@ -331,7 +331,18 @@ pub fn write_file(
     let (mut file, tmp) = temp_file(&dir)?;
     let written = (|| -> Result<()> {
         match content.kind {
-            Kind::Blob => file.write_all(&repo.store.read(&content.id)?)?,
+            Kind::Blob => {
+                let bytes = repo.store.read(&content.id)?;
+                if bytes.len() as u64 != content.size {
+                    bail!(
+                        "{} holds {} bytes for a file of {}",
+                        content.id.short(),
+                        bytes.len(),
+                        content.size
+                    );
+                }
+                file.write_all(&bytes)?;
+            }
             Kind::List => write_chunks(repo, content, &file, workers)?,
             Kind::Tree => bail!("a tree is not a file"),
         }
@@ -424,6 +435,24 @@ mod tests {
             "{refused:#}"
         );
         assert!(!dir.path().join("model.bin").exists());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_single_chunk_file_whose_size_disagrees_is_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = Repo::init(dir.path()).unwrap();
+        let content = FileRef {
+            kind: Kind::Blob,
+            id: repo.store.write(&[0; 1000]).unwrap(),
+            size: 7,
+        };
+        let refused = write_file(&repo, &content, false, "weights.bin", 1).unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("holds 1000 bytes for a file of 7"),
+            "{refused:#}"
+        );
+        assert!(!dir.path().join("weights.bin").exists());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }
