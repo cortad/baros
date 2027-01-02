@@ -1,4 +1,11 @@
-# [![baros. Git for the models you train.](docs/banner.png)](#quickstart)
+<h1 align="center">
+<a href="#quickstart">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
+  <img alt="baros. Git for the models you train." src="docs/banner-light.png">
+</picture>
+</a>
+</h1>
 
 <p align="center">
   <b>Branch a model. Train in parallel. Merge the best run.</b><br>
@@ -61,7 +68,10 @@ A new checkpoint can have a lot in common with the previous one.
 baros splits files into chunks by their contents and stores each
 chunk once, even across different files.
 
-![Two versions of a checkpoint share all but one chunk. Only the new chunk is stored.](docs/diagram-versions.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagram-versions-dark.png">
+  <img alt="Two versions of a checkpoint share all but one chunk. Only the new chunk is stored." src="docs/diagram-versions-light.png">
+</picture>
 
 In our benchmark, a model and 20 fine-tunes took **1.1 GiB** in baros
 and **5.3 GiB** in Git LFS. The savings depend on how much of the
@@ -73,7 +83,10 @@ Let several agents try different ways of improving the same model.
 Each gets its own working directory. They share one history and can
 see one another's results as they come in.
 
-![Four agents train on separate branches. Runs are ranked by loss and the best run is merged into main.](docs/diagram-agents.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagram-agents-dark.png">
+  <img alt="Four agents train on separate branches. Runs are ranked by loss and the best run is merged into main." src="docs/diagram-agents-light.png">
+</picture>
 
 ```sh
 baros worktree add ../wider -b wider
@@ -100,7 +113,10 @@ sh examples/agents/run.sh
 Push to a folder on your laptop, a cluster's shared disk, a network
 volume or an S3-compatible bucket.
 
-![One baros repository can push to a local folder, a cluster disk, a network volume or S3.](docs/diagram-remotes.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagram-remotes-dark.png">
+  <img alt="One baros repository can push to a local folder, a cluster disk, a network volume or S3." src="docs/diagram-remotes-light.png">
+</picture>
 
 ```sh
 baros remote add origin s3://bucket/experiments
@@ -119,7 +135,10 @@ Saving a new version of a 1 GiB model after a small edit.
 
 <p align="center">
   <a href="docs/guide.md#benchmarks">
-    <img src="docs/benchmark.png" alt="baros 0.94 s, Git LFS 7.7 s, DVC 15.1 s, Git 27.5 s." width="420">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/benchmark-dark.png">
+      <img alt="baros 0.94 s, Git LFS 7.7 s, DVC 15.1 s, Git 27.5 s." src="docs/benchmark-light.png" width="720">
+    </picture>
   </a>
 </p>
 

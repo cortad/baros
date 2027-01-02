@@ -1,0 +1,47 @@
+name: Bug report
+description: Something went wrong while using baros.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. [Report a vulnerability privately](https://github.com/cortad/baros/security/advisories/new).
+        Remove secrets and private data from commands and output.
+
+  - type: input
+    id: version
+    attributes:
+      label: baros version
+      description: Paste the output of `baros --version` or give the commit you built.
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and architecture
+      placeholder: macOS on Apple silicon
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include the commands. If a remote is involved, tell us what kind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the exact error message, if there was one.
+    validations:
+      required: true

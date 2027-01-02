@@ -455,7 +455,10 @@ Runs that protect uncommitted edits have additional
 Several people or agents can work in the same repository at once.
 Give each its own branch and working tree.
 
-![Agents train on separate branches and merge the run with the lowest loss.](diagram-agents.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagram-agents-dark.png">
+  <img alt="Agents train on separate branches and merge the run with the lowest loss." src="diagram-agents-light.png">
+</picture>
 
 The [four-agent example](../examples/agents/run.sh) trains a
 [small classifier](../examples/agents/train.py) at different learning
@@ -777,7 +780,10 @@ The tag names the current version. The next push sends it.
 A remote can be a directory on a local disk, a cluster's shared
 filesystem, a mounted network volume or an S3-compatible object store.
 
-![A repository pushing to a folder, cluster disk, network volume or S3.](diagram-remotes.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagram-remotes-dark.png">
+  <img alt="A repository pushing to a folder, cluster disk, network volume or S3." src="diagram-remotes-light.png">
+</picture>
 
 > [!IMPORTANT]
 > A push sends every run the remote is missing. Read
@@ -1217,7 +1223,10 @@ The offsets of everything that follows have changed. The chunk
 boundaries further down can still fall in the same places in the
 original data.
 
-![Two versions of a checkpoint sharing all but one chunk.](diagram-versions.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="diagram-versions-dark.png">
+  <img alt="Two versions of a checkpoint sharing all but one chunk." src="diagram-versions-light.png">
+</picture>
 
 Only the new chunk in the second version needs to be stored.
 The same applies to identical chunks found in different files.
