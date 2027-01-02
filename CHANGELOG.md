@@ -7,7 +7,8 @@ Notable changes to baros, newest first. Versions follow [Semantic Versioning](ht
 ### Upgrading
 
 - Before anyone runs `baros gc --remote` on a remote, upgrade every machine that pushes to it. A push from 0.3.0 or earlier ignores the gc's lease and can lose objects to a gc running at the same time, and sends back the runs gc deleted there.
-- Every command now holds a shared lock on `.baros/gc.lock` for as long as it runs, and `baros gc` takes it alone. A command started during a gc waits for it to finish.
+- Every command now holds a shared lock on `.baros/gc.lock` for as long as it runs, and `baros gc` takes it alone. A command started during a gc waits for it to finish. baros 0.3.0 and earlier take no such lock, so run `baros gc` in a repository only while no older baros uses it. A user who cannot write to `.baros` still reads the repository, without the lock.
+- `--take-over` also replaces a remote's gc lease that is corrupt, which pushes refuse until then.
 
 ### Added
 

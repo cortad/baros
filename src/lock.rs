@@ -50,14 +50,25 @@ impl Lock {
         wait(path, Mode::Exclusive, waiting)
     }
 
-    /// Like [`Lock::wait`], sharing the lock with every other shared holder.
-    pub fn wait_shared(path: &Path, waiting: impl FnOnce()) -> Result<Lock> {
-        wait(path, Mode::Shared, waiting)
+    /// Like [`Lock::wait`], sharing the lock with every other shared holder. `None` when the
+    /// lock file is missing and this user may not create it, as in a repository they can
+    /// only read.
+    pub fn wait_shared(path: &Path, waiting: impl FnOnce()) -> Result<Option<Lock>> {
+        match open_file(path) {
+            Err(e) if is_denied(&e) => Ok(None),
+            opened => {
+                let file = opened.with_context(|| format!("cannot open {}", path.display()))?;
+                wait_on(file, path, Mode::Shared, waiting).map(Some)
+            }
+        }
     }
 }
 
 fn wait(path: &Path, mode: Mode, waiting: impl FnOnce()) -> Result<Lock> {
-    let file = open(path)?;
+    wait_on(open(path)?, path, mode, waiting)
+}
+
+fn wait_on(file: File, path: &Path, mode: Mode, waiting: impl FnOnce()) -> Result<Lock> {
     if !try_within(&file, path, mode, MOMENT)? {
         waiting();
         match mode {
@@ -69,19 +80,32 @@ fn wait(path: &Path, mode: Mode, waiting: impl FnOnce()) -> Result<Lock> {
     Ok(Lock { _file: file })
 }
 
+fn open(path: &Path) -> Result<File> {
+    open_file(path).with_context(|| format!("cannot open {}", path.display()))
+}
+
 /// Opens the lock file, creating it when missing. A lock needs no write access, so a file
 /// another user created in a shared repository is opened for reading.
-fn open(path: &Path) -> Result<File> {
+fn open_file(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(path)
-        .or_else(|e| match e.kind() {
-            io::ErrorKind::PermissionDenied => File::open(path),
-            _ => Err(e),
+        .or_else(|e| {
+            if is_denied(&e) {
+                File::open(path).map_err(|_| e)
+            } else {
+                Err(e)
+            }
         })
-        .with_context(|| format!("cannot open {}", path.display()))
+}
+
+fn is_denied(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+    )
 }
 
 /// Whether the lock on `file` was taken before `patience` ran out.
@@ -143,6 +167,7 @@ mod tests {
         let path = dir.path().join("lock");
         let first = Lock::wait_shared(&path, || panic!("shared holders do not wait")).unwrap();
         let second = Lock::wait_shared(&path, || panic!("shared holders do not wait")).unwrap();
+        assert!(first.is_some() && second.is_some());
         assert!(Lock::within(&path, Duration::ZERO).unwrap().is_none());
         drop((first, second));
         let alone = Lock::within(&path, Duration::ZERO).unwrap();

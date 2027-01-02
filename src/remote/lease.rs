@@ -59,7 +59,10 @@ impl Lease {
                 _ => None,
             })
             .filter(|lease| lease.encode() == bytes);
-        lease.context("the remote's gc lease is corrupt; nothing was sent or deleted")
+        lease.context(
+            "the remote's gc lease is corrupt; nothing was sent or deleted, and \
+             `baros gc --remote <name> --apply --take-over` replaces it",
+        )
     }
 
     fn describe(&self) -> String {
@@ -100,17 +103,22 @@ pub struct Held<'a> {
 }
 
 /// Takes the lease on `remote`, or refuses while another gc holds it. `take_over` takes it
-/// from a gc that was stopped before it let go; taking it from one still running lets a push
-/// lose objects.
+/// from a gc that was stopped before it let go, or replaces one that is corrupt; taking it
+/// from one still running lets a push lose objects. Generations wrap, so that every lease
+/// taken differs from the one before it, which is all a push compares.
 pub fn take<'a>(remote: &'a dyn Remote, name: &str, take_over: bool) -> Result<Held<'a>> {
-    let (raw, lease) = read(remote)?;
-    let generation = match &lease {
-        Lease::Idle(done) => done + 1,
-        Lease::Running { generation, .. } if take_over => generation + 1,
-        running => bail!(
+    let raw = remote.get(KEY)?;
+    let lease = raw.as_deref().map(Lease::parse).transpose();
+    let generation = match lease {
+        Ok(None) => 1,
+        Ok(Some(Lease::Idle(done))) => done.wrapping_add(1),
+        Ok(Some(Lease::Running { generation, .. })) if take_over => generation.wrapping_add(1),
+        Err(_) if take_over => 1,
+        Ok(Some(running)) => bail!(
             "{} holds {name}. Wait for it to finish; if it was stopped, `--take-over` takes its lease",
             running.describe()
         ),
+        Err(corrupt) => return Err(corrupt),
     };
     let host: String = hostname()
         .chars()

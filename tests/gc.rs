@@ -222,6 +222,24 @@ fn gc_stops_while_another_command_uses_the_repository() {
     assert_eq!(ok(&r.root, &["runs"]).lines().count(), 1);
 }
 
+#[test]
+fn a_user_who_can_only_read_the_repository_still_reads_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let r = repo();
+    fs::write(r.root.join("a.txt"), "a\n").unwrap();
+    ok(&r.root, &["add", "a.txt"]);
+    ok(&r.root, &["commit", "-m", "First"]);
+    let dir = r.root.join(".baros");
+    fs::remove_file(dir.join("gc.lock")).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    let out = baros(&r.root, &["log", "--oneline"]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(String::from_utf8_lossy(&out.stdout).contains("First"));
+}
+
 fn remote_keys(shared: &Path, prefix: &str) -> Vec<String> {
     let mut keys: Vec<String> = fs::read_dir(shared.join(prefix))
         .map(|entries| {
@@ -326,4 +344,12 @@ fn a_push_waits_out_a_gc_lease_and_take_over_frees_a_stopped_one() {
     fs::write(shared.join("gc"), "idle x\n").unwrap();
     let corrupt = fails(&ana, &["push"]);
     assert!(corrupt.contains("gc lease is corrupt"), "{corrupt}");
+    assert!(corrupt.contains("--take-over"), "{corrupt}");
+    fails(&ana, &["gc", "--remote", "origin", "--apply"]);
+    said(
+        &ana,
+        &["gc", "--remote", "origin", "--apply", "--take-over"],
+    );
+    assert_eq!(fs::read(shared.join("gc")).unwrap(), b"idle 1\n");
+    said(&ana, &["push"]);
 }

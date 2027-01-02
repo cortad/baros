@@ -118,12 +118,16 @@ impl Repo {
     /// writes the repository holds it: a run writes the tree it starts on hours before the
     /// record that names it, and an add stores chunks before the index names them, so gc
     /// can only tell what is unreachable while nothing else runs. Waits for a gc in progress.
+    /// A user who may not create the lock file cannot write the repository either, so such a
+    /// user reads it without the lock.
     pub fn hold_objects(&self) -> Result<()> {
         if self.in_use.get().is_none() {
             let lock = Lock::wait_shared(&self.common.join(GC_LOCK), || {
                 let _ = writeln!(std::io::stderr(), "waiting for baros gc to finish");
             })?;
-            let _ = self.in_use.set(lock);
+            if let Some(lock) = lock {
+                let _ = self.in_use.set(lock);
+            }
         }
         Ok(())
     }
