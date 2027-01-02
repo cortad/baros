@@ -35,7 +35,7 @@ the [v0.2.2 release](https://github.com/cortad/baros/releases/tag/v0.2.2).
 | Linux, x86_64 | [x86_64](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-x86_64-unknown-linux-gnu.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-x86_64-unknown-linux-gnu.tar.gz.sha256) |
 | Linux, ARM64 | [aarch64](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-aarch64-unknown-linux-gnu.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-aarch64-unknown-linux-gnu.tar.gz.sha256) |
 
-Linux binaries require glibc 2.34 or newer.
+Linux binaries require glibc 2.39 or newer, as on Ubuntu 24.04.
 
 Check the download before unpacking it. Run the check in the directory
 containing both files.
@@ -54,6 +54,9 @@ shasum -a 256 -c baros-v0.2.2-aarch64-apple-darwin.tar.gz.sha256
 
 Once the check passes, unpack the archive and put the `baros`
 executable somewhere on your `PATH`.
+
+On macOS, if you downloaded the archive in a browser, run
+`xattr -d com.apple.quarantine baros` once before the first run.
 
 ### Install with Cargo
 
@@ -767,8 +770,7 @@ Once you've chosen a version to release, give it a tag.
 baros tag v1
 ```
 
-The tag names the current version. Push it from the branch you want
-to share.
+The tag names the current version. The next push sends it.
 
 ## Remotes
 
@@ -799,6 +801,12 @@ baros clone /shared/experiments
 `remote add` converts the directory path to an absolute path,
 creates the directory if necessary and writes a small marker
 before saving the remote.
+
+A remote holds every object whole. Chunks that your repository keeps as
+deltas (see [Deltas](#deltas)) are decoded before they are
+uploaded, and `fetch` and `clone` store what they download whole. A
+remote takes as much space for a series of checkpoints as the chunks of
+every version you push.
 
 ### Object stores
 
@@ -1162,13 +1170,13 @@ For `sh -c`, baros reads the command one word at a time, keeps quoted
 values together and preserves every byte outside the masked values.
 
 If a quote never closes and the command names a credential anywhere,
-baros records the entire command line as `***`.
+baros records the whole command given to `sh -c` as `***`.
 
 #### Access tokens
 
 baros recognizes well-known token forms, including those beginning
 with `hf_`, `ghp_`, `github_pat_`, `sk-` and `AKIA`, even when the
-argument has no name.
+argument has no name, once they are as long as real keys.
 
 #### Cookies and passwords
 
@@ -1223,6 +1231,41 @@ baros uses a gear hash in the style of FastCDC.
 | Minimum | 256 KiB |
 | Average | 1 MiB |
 | Maximum | 4 MiB |
+
+### Deltas
+
+Between two checkpoints of one training run, every weight changes a
+little, so the two versions share no chunks. For a file of 256 KiB or
+more, baros stores each new chunk as a delta against the previous version
+of the same file: the version the index held when you ran `add`, or when
+a run stored its outputs. The chunk's bytes are XORed with the previous
+version's bytes at the same offset, then split into four byte planes by
+offset modulo 4. This puts the sign and exponent bytes of little-endian
+32-bit and 16-bit floats together, and those bytes rarely change. Each
+plane is compressed with zstd. A delta is kept only if it takes at most
+7/8 of the chunk. Otherwise the chunk is stored whole.
+
+A delta keeps the id of the chunk it stands for. Before a delta is kept,
+baros decodes it and checks the result against that id, and stores the
+chunk whole if they differ. Reading one decodes it and checks it again.
+Reading a chunk decodes at most 16 deltas, counting those its base needs
+in turn, and a chunk whose delta would need more is stored whole. Deltas
+exist only in your repository's `.baros/objects`. A checkpoint saved
+under a new name each time, such as `step-1000.pt`, has no previous
+version and is stored whole. To get the saving, keep the latest
+checkpoint at one path, such as `checkpoints/latest.pt`, and commit it
+after each save.
+
+Deltas cost time. In the [checkpoint benchmark](#a-training-runs-checkpoints),
+a commit of a PyTorch checkpoint with Adam's state took about 2.7 times
+as long as without deltas, and a checkout about 1.8 times as long. To
+store every version whole instead, run `baros config core.deltas false`.
+
+Deltas are new in baros 0.3.0, and baros 0.2.x cannot read them. Once
+0.3.0 has stored a delta in a repository, 0.2.x reports those chunks as
+missing, and `baros fetch` cannot bring back a version that was never
+pushed. To go back to 0.2.x, push from 0.3.0 first: a remote receives
+every chunk whole.
 
 ### Object storage
 
@@ -1405,6 +1448,64 @@ isolate the cause of that difference.
 These results belong to baros 0.1.0 and the machine above. See the
 [changelog](../CHANGELOG.md) for changes to storage and checkout
 in later releases.
+
+### A training run's checkpoints
+
+How much space does a series of checkpoints from one training run take,
+when every weight changes from one checkpoint to the next?
+
+The [checkpoint benchmark](../benches/checkpoints/main.rs) trains a GPT of
+1.3M parameters (4 layers, 160 dimensions, 4 heads, context 64) from
+scratch on the bytes of baros's own sources. It uses AdamW and the
+learning rate schedule nanoGPT uses for a small character-level model.
+It saves a checkpoint every 100 steps for 1000 steps, in two forms:
+safetensors with the weights, and a PyTorch file with the weights and
+the optimizer state, in the zip layout `torch.save` uses. All ten
+versions of each, checked out of baros, load with safetensors 0.8.0 and
+`torch.load` from torch 2.16.0, and every tensor equals the one saved.
+Each tool
+commits the ten checkpoints one after another at the same path, then
+checks out every version. The benchmark compares each checkout with the
+original checkpoint byte for byte.
+
+These results are from one run on a Mac (macOS, Darwin 25.5). git with
+LFS and DVC were not installed there, so they are missing from the
+table. The baros 0.2.2 column is the release before deltas, which stores
+every version whole. Times compare only within this run.
+
+| 10 checkpoints | baros | baros 0.2.2 | git |
+|---|---:|---:|---:|
+| safetensors, weights, 4.9 MiB each, 49.2 MiB in all: stored | 41.8 MiB | 49.2 MiB | 45.8 MiB |
+| time to commit a checkpoint, median | 77 ms | 36 ms | 178 ms |
+| time to check out a version, median | 39 ms | 26 ms | 43 ms |
+| time to check out a version, slowest | 53 ms | 28 ms | 46 ms |
+| PyTorch, weights and Adam state, 14.8 MiB each, 148.0 MiB in all: stored | 128.2 MiB | 148.0 MiB | 136.1 MiB |
+| time to commit a checkpoint, median | 177 ms | 66 ms | 455 ms |
+| time to check out a version, median | 64 ms | 35 ms | 102 ms |
+| time to check out a version, slowest | 80 ms | 37 ms | 114 ms |
+
+With deltas, baros stored 15% less than 0.2.2 for the safetensors
+series and 13% less for the PyTorch series, and 9% and 6% less than
+git. The saving is small. After 100 steps of AdamW, the XOR of the low
+two bytes of each 32-bit weight does not compress at all. Most of the
+saving comes from the plane of sign and exponent bytes, which the XOR
+turns mostly into zeros.
+
+Deltas cost time. A commit took about twice as long as with 0.2.2 for
+the safetensors series and about 2.7 times as long for the PyTorch
+series, and still less than half as long as with git. A checkout took
+about 1.5 and 1.8 times as long as with 0.2.2. git's slowest checkout
+of the safetensors series was faster than baros's.
+
+To run this benchmark, install git, git-lfs, and DVC, then run the
+following from the root of the baros repository. Tools that are not
+installed are left out. Set `BAROS_BASELINE` to the path of another
+baros binary to add a column for it, and `BAROS_BENCH_SERIES` to a
+directory to keep the checkpoints there.
+
+```sh
+cargo bench --bench checkpoints
+```
 
 ### Running the benchmarks
 

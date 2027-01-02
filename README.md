@@ -63,8 +63,8 @@ chunk once, even across different files.
 
 ![Two versions of a checkpoint share all but one chunk. Only the new chunk is stored.](docs/diagram-versions.png)
 
-In our benchmark, a model and 20 fine-tunes took **1.1 GB** in baros
-and **5.3 GB** in Git LFS. The savings depend on how much of the
+In our benchmark, a model and 20 fine-tunes took **1.1 GiB** in baros
+and **5.3 GiB** in Git LFS. The savings depend on how much of the
 model changes. [See the measurements](#benchmarks).
 
 ### Give every agent a branch
@@ -78,7 +78,7 @@ see one another's results as they come in.
 ```sh
 baros worktree add ../wider -b wider
 baros runs --sort loss
-baros merge 40bvhn1ez85n3
+baros merge <run>
 ```
 
 Give `merge` a run ID and you get the code and weights together.
@@ -107,14 +107,15 @@ baros remote add origin s3://bucket/experiments
 baros push
 ```
 
-Back on your laptop, `baros fetch` brings down the history and run
+Back on your laptop, `baros clone s3://bucket/experiments` once, then
+`baros fetch`, brings down the history and run
 records. You can compare experiments without downloading the weights.
 
 [Remote setup](docs/guide.md#remotes) · [What gets shared](docs/guide.md#what-gets-shared)
 
 ## Benchmarks
 
-Saving a new version of a 1 GB model after a small edit.
+Saving a new version of a 1 GiB model after a small edit.
 
 <p align="center">
   <a href="docs/guide.md#benchmarks">
@@ -124,12 +125,12 @@ Saving a new version of a 1 GB model after a small edit.
 
 | | baros | Git LFS | DVC | Git |
 |---|---:|---:|---:|---:|
-| Save a 1 GB model after a small edit | **0.94 s** | 7.7 s | 15.1 s | 27.5 s |
-| Model and 20 fine-tunes on disk | **1.1 GB** | 5.3 GB | 5.3 GB | 5.3 GB |
-| Dataset after 10 appends on disk | **423 MB** | 3.6 GB | 3.6 GB | 3.6 GB |
+| Save a 1 GiB model after a small edit | **0.94 s** | 7.7 s | 15.1 s | 27.5 s |
+| Model and 20 fine-tunes on disk | **1.1 GiB** | 5.3 GiB | 5.3 GiB | 5.3 GiB |
+| Dataset after 10 appends on disk | **423 MiB** | 3.6 GiB | 3.6 GiB | 3.6 GiB |
 | Commit one append | **0.44 s** | 1.07 s | 2.04 s | 8.57 s |
 
-<sub>The small edit changes 4 KiB. The fine-tuning benchmark simulates retraining the last 4 of 24 blocks. The dataset grows by 16 MiB per append. If every weight changes during training, expect to store a full checkpoint each time. <a href="docs/guide.md#benchmarks">Full results, where other tools win, and how to rerun the benchmarks.</a></sub>
+<sub>The small edit changes 4 KiB and was measured with baros 0.1.0. The fine-tuning benchmark simulates retraining the last 4 of 24 blocks. The dataset grows by 16 MiB per append. If every weight changes during training, expect to store a full checkpoint each time. <a href="docs/guide.md#benchmarks">Full results, where other tools win, and how to rerun the benchmarks.</a></sub>
 
 ## Use it with your workflow
 
@@ -138,7 +139,7 @@ Saving a new version of a 1 GB model after a small edit.
 | **W&B or MLflow** | Keep your tracker. Wrap the training script in `baros run` to keep its exact inputs and outputs. [Report metrics](docs/guide.md#recording-metrics) to baros separately. |
 | **Training checkpoints** | Add `-o checkpoints` to keep the directory with each run. Go back to an earlier run by ID. |
 | **PyTorch DDP or Slurm** | Wrap the launcher in `baros run`. Record the job as one experiment and push to shared storage. |
-| **Rented GPUs** | Commit your changes, or review them and send a run's edits with `push --with-edits <run>`. Then push before releasing the machine. Fetch the results on your laptop and check out the model you want. |
+| **Rented GPUs** | Before releasing the machine, commit your changes and push, or review them and push with `baros push --with-edits <run>`. Fetch the results on your laptop and check out the model you want. |
 | **Growing datasets** | Commit new examples as they arrive. Versions share the unchanged parts of the data. |
 | **Agents and parameter sweeps** | Start a working tree per experiment. Rank the runs by any reported metric and merge the one you want. |
 | **CI** | Clone the repository, check out a run and run your evaluation. Give the release a tag. |
