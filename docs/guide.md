@@ -204,6 +204,12 @@ baros log -- models/extractor.bin
 baros log -- models/
 ```
 
+`log` lists the commits of both sides of a merge, newest first. With
+a path, it leaves out a merge that took the path unchanged from one
+side, since the commit that changed it is listed itself.
+`--first-parent` follows only the branch's own line, with each merge
+as one commit.
+
 `.barosignore` uses `.gitignore` syntax. The `.baros` directory is
 always ignored. So is `.git`, whether it's a directory or the file
 Git leaves in a worktree or submodule.

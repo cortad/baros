@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::compare::{all_runs, describe};
-use crate::history::{chunks, first_parents, shared};
+use crate::history::{Ancestors, chunks, shared};
 use crate::id::Id;
 use crate::object::{Commit, Kind};
 use crate::output::{bold, clean, date, dim, duration, green, metrics, number, red, size, yellow};
@@ -49,30 +49,31 @@ fn decoration(labels: &[(Id, String)], id: &Id) -> String {
     }
 }
 
-pub fn log(
-    repo: &Repo,
-    cwd: &Path,
-    rev: Option<&str>,
-    max: Option<usize>,
-    oneline: bool,
-    paths: &[String],
-) -> Result<()> {
-    let start = repo.resolve(rev.unwrap_or("HEAD"))?;
-    let specs = worktree::specs(repo, cwd, paths)?;
+pub struct LogOptions<'a> {
+    pub rev: Option<&'a str>,
+    pub max: Option<usize>,
+    pub oneline: bool,
+    pub first_parent: bool,
+    pub paths: &'a [String],
+}
+
+pub fn log(repo: &Repo, cwd: &Path, options: LogOptions) -> Result<()> {
+    let start = repo.resolve(options.rev.unwrap_or("HEAD"))?;
+    let specs = worktree::specs(repo, cwd, options.paths)?;
     let labels = labels(repo)?;
     let mut shown = 0;
-    for entry in first_parents(repo, start) {
-        if Some(shown) == max {
+    for entry in Ancestors::new(repo, start, options.first_parent) {
+        if Some(shown) == options.max {
             break;
         }
         let (id, commit) = entry?;
-        if !specs.is_empty() && !changes_any(repo, &commit, &specs)? {
+        if !specs.is_empty() && !changes_any(repo, &commit, &specs, options.first_parent)? {
             continue;
         }
         let i = shown;
         shown += 1;
         let decor = decoration(&labels, &id);
-        if oneline {
+        if options.oneline {
             println!(
                 "{}{decor} {}",
                 yellow(&id.short()),
@@ -88,19 +89,27 @@ pub fn log(
     Ok(())
 }
 
-/// Whether `commit` changed any of `specs` from its first parent, or holds one as the first
-/// commit.
-fn changes_any(repo: &Repo, commit: &Commit, specs: &[String]) -> Result<bool> {
-    let parent = match commit.parents.first() {
-        Some(parent) => Some(repo.commit(parent)?.tree),
-        None => None,
-    };
+/// Whether `commit` changed any of `specs`, or holds one as the first commit. A merge changed a
+/// path only when it differs from every parent, as git decides it, since otherwise the commit
+/// that changed it on the merged side is listed itself; with `first_parent` only the first
+/// parent counts.
+fn changes_any(repo: &Repo, commit: &Commit, specs: &[String], first_parent: bool) -> Result<bool> {
+    let followed = if first_parent { 1 } else { usize::MAX };
+    let parents = commit
+        .parents
+        .iter()
+        .take(followed)
+        .map(|parent| Ok(repo.commit(parent)?.tree))
+        .collect::<Result<Vec<Id>>>()?;
     for spec in specs {
-        let before = parent
-            .map(|tree| lookup(repo, tree, spec))
-            .transpose()?
-            .flatten();
-        if lookup(repo, commit.tree, spec)? != before {
+        let mut before = parents
+            .iter()
+            .map(|tree| lookup(repo, *tree, spec))
+            .collect::<Result<Vec<_>>>()?;
+        if before.is_empty() {
+            before.push(None);
+        }
+        if !before.contains(&lookup(repo, commit.tree, spec)?) {
             return Ok(true);
         }
     }

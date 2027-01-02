@@ -53,6 +53,10 @@ pub enum Command {
         /// One line per commit
         #[arg(long)]
         oneline: bool,
+        /// Follow only the first parent of each merge: the branch's own commits, without those
+        /// the merges brought in
+        #[arg(long)]
+        first_parent: bool,
         /// Only commits that changed these files or directories, after `--`
         #[arg(last = true, value_name = "path")]
         paths: Vec<String>,
