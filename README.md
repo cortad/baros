@@ -847,8 +847,10 @@ scratch on the bytes of baros's own sources. It uses AdamW and the
 learning rate schedule nanoGPT uses for a small character-level model.
 It saves a checkpoint every 100 steps for 1000 steps, in two forms:
 safetensors with the weights, and a PyTorch file with the weights and
-the optimizer state, in the zip layout `torch.save` uses. The PyTorch
-files have not yet been loaded with `torch.load`. Each tool
+the optimizer state, in the zip layout `torch.save` uses. All ten
+versions of each, checked out of baros, load with safetensors 0.8.0 and
+`torch.load` from torch 2.16.0, and every tensor equals the one saved.
+Each tool
 commits the ten checkpoints one after another at the same path, then
 checks out every version. The benchmark compares each checkout with the
 original checkpoint byte for byte.
