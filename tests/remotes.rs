@@ -475,3 +475,18 @@ fn a_checkout_larger_than_the_free_space_writes_nothing() {
     );
     assert!(!dir.path().join("victim").exists());
 }
+
+#[test]
+fn a_file_larger_than_its_tree_claims_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    let blob = plant(&shared, &[7; 1000]);
+    let entries: String = (0..8).map(|i| format!("- blob {blob} 1 f{i}\n")).collect();
+    plant_main(&shared, &entries);
+    let out = fails(
+        dir.path(),
+        &["clone", &shared.display().to_string(), "victim"],
+    );
+    assert!(out.contains("holds 1000 bytes for a file of 1"), "{out}");
+    assert!(!dir.path().join("victim").exists());
+}
