@@ -15,12 +15,18 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// still has it was left by a baros that was killed, and is never tracked or listed.
 pub const TEMP_PREFIX: &str = ".baros-tmp-";
 
+/// A temporary name no other writer in this process uses. Processes on different hosts may
+/// share a pid, so callers create the file exclusively and take another name on a clash.
+pub fn temp_name() -> String {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{TEMP_PREFIX}{}-{n}", process::id())
+}
+
 /// Creates a file in `dir` under a name no other writer holds, so it can be renamed into place
-/// once complete. Processes on different hosts may share a pid; `create_new` settles the tie.
+/// once complete.
 pub fn temp_file(dir: &Path) -> io::Result<(File, PathBuf)> {
     loop {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("{TEMP_PREFIX}{}-{n}", process::id()));
+        let path = dir.join(temp_name());
         match File::create_new(&path) {
             Ok(file) => return Ok((file, path)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,

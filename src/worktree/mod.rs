@@ -2,6 +2,7 @@
 //! commit, staging them, and writing a version back.
 
 mod add;
+mod beneath;
 mod checkout;
 mod scan;
 mod status;
