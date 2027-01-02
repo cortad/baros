@@ -9,6 +9,7 @@ Notable changes to baros, newest first. Versions follow [Semantic Versioning](ht
 - This release changes the repository format. Once 0.3.0 has stored a chunk as a delta, baros 0.2.x reports that chunk as missing, and a checkout cannot bring back a version that was never pushed. To go back to 0.2.x, first push every branch you want to keep from 0.3.0: a remote receives every chunk whole. A push does not send runs' uncommitted edits, so 0.2.x cannot read those 0.3.0 stored as deltas. Keep 0.3.0 in a repository whose runs' edits you still need; sending them with `--with-edits` publishes them.
 - Remotes keep the 0.2.x format. 0.3.0 decodes every delta before it uploads it and stores whole what it fetches, so clones on 0.2.2 and 0.3.0 can share a remote.
 - To keep a repository readable by 0.2.x, run `baros config core.deltas false` in it before 0.3.0 stores anything there. It stops new deltas and leaves the ones already stored as they are.
+- If a `baros push --with-edits` with 0.2.2 ever failed, for example with "run `baros pull` first", the edits it named may already be on the remote, and the next plain push of that run publishes them. Revoke any credentials they contained.
 - From 0.2.1 or earlier, the 0.2.2 notes below apply as well.
 
 ### Added
@@ -20,7 +21,12 @@ Notable changes to baros, newest first. Versions follow [Semantic Versioning](ht
 
 ### Changed
 
-- Adding a new version of such a file takes longer, and so does checking one out. In the same run, a commit took 77 ms instead of 36 ms for safetensors and 177 ms instead of 66 ms for PyTorch files, and a checkout took 39 ms instead of 26 ms and 64 ms instead of 35 ms.
+- Adding a new version of such a file takes longer, and so does checking one out. In the same run, a commit took 77 ms instead of 36 ms for safetensors and 177 ms instead of 66 ms for PyTorch files, and a checkout took 39 ms instead of 26 ms and 64 ms instead of 35 ms. Peak memory when adding a large checkpoint on a many-core machine is not measured yet.
+
+### Fixed
+
+- A push checks that the remote's branch can move before it sends anything. Before, a push refused with "run `baros pull` first" had already sent the contents of the runs' edits named with `--with-edits`, and the next plain push published them. If a push fails after sending, the objects it created are deleted again, except those a ref it already wrote points to. On a bucket this needs `s3:DeleteObject`, and a bucket with versioning keeps a noncurrent version of each.
+- A checkout refuses a file stored in one chunk whose size differs from its tree entry, as it already did for a file in more than one chunk, and leaves nothing behind. Before, it wrote the file, and `show`, `diff` and `status` then disagreed with it.
 
 ## 0.2.2
 
