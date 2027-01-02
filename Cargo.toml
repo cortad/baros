@@ -20,6 +20,7 @@ ignore = "0.4.35"
 libc = "0.2.192"
 serde_json = "1.0.158"
 sha2 = "0.11.3"
+unicode-normalization = "0.1.24"
 ureq = { version = "3.6.1", default-features = false, features = ["rustls"] }
 zstd = { version = "0.14.6", default-features = false }
 

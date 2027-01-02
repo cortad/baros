@@ -1,6 +1,7 @@
 //! Checks on names and text that arrive from other writers through a remote.
 
 use anyhow::{Result, bail};
+use unicode_normalization::UnicodeNormalization;
 
 use crate::fs::TEMP_PREFIX;
 
@@ -63,6 +64,21 @@ const HFS_IGNORED: [char; 16] = [
     '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
     '\u{202e}', '\u{206a}', '\u{206b}', '\u{206c}', '\u{206d}', '\u{206e}', '\u{206f}', '\u{feff}',
 ];
+
+/// The form two names share when a disk that ignores case and Unicode normalization, as macOS
+/// does by default, takes them for one file: `Config.yaml` and `config.yaml`, or `café` composed
+/// and decomposed.
+pub fn fold(name: &str) -> String {
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
+    name.nfd()
+        .filter(|c| !HFS_IGNORED.contains(c))
+        .flat_map(char::to_uppercase)
+        .flat_map(char::to_lowercase)
+        .nfd()
+        .collect()
+}
 
 /// Whether a name opens `.git` or `.baros` on some filesystem: case-insensitive volumes, which
 /// also fold the long s to `s`, the code points HFS+ ignores, and the trailing dots and spaces
