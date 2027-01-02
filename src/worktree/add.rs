@@ -1,4 +1,5 @@
 use std::fs::{self, Metadata};
+use std::path::Path;
 
 use anyhow::{Result, bail};
 
@@ -112,11 +113,27 @@ pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
 /// Why a path given to `add` matched nothing.
 fn unmatched(repo: &Repo, spec: &str) -> String {
     let shown = clean(spec);
-    match fs::symlink_metadata(repo.root.join(spec)) {
+    let path = repo.root.join(spec);
+    match fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_symlink() => {
             format!("{shown} is a symbolic link, which baros does not track")
+        }
+        Ok(meta) if meta.is_dir() && holds_no_files(&path) => {
+            format!("{shown} holds no files, and baros tracks files, not directories")
+        }
+        Ok(meta) if !meta.is_dir() && !meta.is_file() => {
+            format!("{shown} is not a regular file, and baros tracks only those")
         }
         Ok(_) => format!("{shown} is ignored by {}", super::IGNORE_FILE),
         Err(_) => format!("{shown} did not match any files"),
     }
+}
+
+/// Whether `dir` holds nothing but directories, all the way down.
+fn holds_no_files(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().all(|entry| {
+            entry.file_type().is_ok_and(|t| t.is_dir()) && holds_no_files(&entry.path())
+        })
+    })
 }
