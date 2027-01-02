@@ -127,7 +127,6 @@ Saving a new version of a 1 GiB model after a small edit.
 | Save a 1 GiB model after a small edit | **0.94 s** | 7.7 s | 15.1 s | 27.5 s |
 | Model and 20 fine-tunes on disk | **1.1 GiB** | 5.3 GiB | 5.3 GiB | 5.3 GiB |
 | Dataset after 10 appends on disk | **423 MiB** | 3.6 GiB | 3.6 GiB | 3.6 GiB |
-| Commit one append | **0.44 s** | 1.07 s | 2.04 s | 8.57 s |
 
 <sub>The small edit changes 4 KiB. The fine-tuning benchmark simulates retraining the last 4 of 24 blocks. The dataset grows by 16 MiB per append. If every weight changes during training, expect to store a full checkpoint each time. <a href="docs/guide.md#benchmarks">Full results, where other tools win, and how to rerun the benchmarks.</a></sub>
 
