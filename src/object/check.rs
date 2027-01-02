@@ -44,18 +44,26 @@ pub fn check_metric_name(name: &str) -> Result<()> {
 
 /// A file or directory name that is safe to create inside a working tree.
 pub fn check_name(name: &str) -> Result<()> {
-    let bad = name.is_empty()
-        || name.len() > 255
-        || name == "."
-        || name == ".."
-        || name.starts_with(TEMP_PREFIX)
-        || name.contains(['/', '\\'])
-        || name.chars().any(char::is_control)
-        || is_reserved(name);
-    if bad {
-        bail!("unsafe path component {name:?}");
+    if let Some(why) = unsafe_because(name) {
+        bail!("unsafe path component {name:?}: {why}");
     }
     Ok(())
+}
+
+fn unsafe_because(name: &str) -> Option<&'static str> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        Some("a name cannot be empty, . or .., or hold / or \\")
+    } else if name.len() > 255 {
+        Some("it is longer than 255 bytes, the most Linux allows in a name")
+    } else if name.chars().any(char::is_control) {
+        Some("it holds a control character")
+    } else if name.starts_with(TEMP_PREFIX) {
+        Some("baros gives names like it to its temporary files")
+    } else if is_reserved(name) {
+        Some("it opens .git or .baros on some disks")
+    } else {
+        None
+    }
 }
 
 /// Code points HFS+ drops when it compares names, so that `.g\u{200c}it` opens `.git`.

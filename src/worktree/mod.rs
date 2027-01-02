@@ -66,7 +66,12 @@ fn deltas(repo: &Repo) -> Result<bool> {
 /// deltas against `was`, its previous version, when the store holds it.
 fn store(repo: &Repo, path: &str, before: &Metadata, was: Option<FileRef>) -> Result<FileRef> {
     for part in path.split('/') {
-        check_name(part).with_context(|| format!("cannot track {}", crate::output::clean(path)))?;
+        check_name(part).with_context(|| {
+            format!(
+                "cannot track {}; rename it, or list it in {IGNORE_FILE}",
+                crate::output::clean(path)
+            )
+        })?;
     }
     let mut file =
         File::open(repo.root.join(path)).with_context(|| format!("cannot read {path}"))?;
