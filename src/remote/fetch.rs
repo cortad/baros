@@ -5,12 +5,13 @@ use anyhow::{Context, Result, bail};
 
 use super::graph::{Node, TRANSFERS, children, object_key, parse_ref};
 use super::{Remote, missing_hint, named, open, url};
+use crate::fs::write_atomic;
 use crate::history::reachable;
 use crate::id::Id;
 use crate::merge::{Merged, Side, fast_forward, merge_into_head};
 use crate::object::check_run_id;
 use crate::pool;
-use crate::repo::{Head, Repo, check_ref_name, clashes};
+use crate::repo::{Head, Repo, UNFINISHED_CLONE, check_ref_name, clashes};
 
 pub struct Fetched {
     pub remote: String,
@@ -348,12 +349,23 @@ fn undo_clone(dest: &Path, existed: bool) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Fetches into a new repository and checks out its branch. The repository is marked unfinished
+/// until the branch is in place, so a clone that is killed partway is refused rather than taken
+/// for a repository without branches.
 fn clone_into(url: &str, dest: &Path) -> Result<(Repo, Vec<(String, String)>)> {
     let repo = Repo::init(dest)?;
+    let unfinished = repo.dir.join(UNFINISHED_CLONE);
+    write_atomic(&unfinished, url.as_bytes(), true)?;
+    let cloned = fetch_and_check_out(&repo, url)?;
+    std::fs::remove_file(&unfinished)?;
+    Ok((repo, cloned))
+}
+
+fn fetch_and_check_out(repo: &Repo, url: &str) -> Result<Vec<(String, String)>> {
     let mut config = repo.config()?;
     config.set("remote.origin.url", url);
-    config.save(&repo)?;
-    let fetched = fetch(&repo, Some("origin"))?;
+    config.save(repo)?;
+    let fetched = fetch(repo, Some("origin"))?;
     if let Some((_, why)) = fetched
         .skipped
         .iter()
@@ -367,14 +379,14 @@ fn clone_into(url: &str, dest: &Path) -> Result<(Repo, Vec<(String, String)>)> {
         .find(|b| b.as_str() == "main")
         .or(branches.first())
     else {
-        return Ok((repo, fetched.skipped));
+        return Ok(fetched.skipped);
     };
     let tip = repo
         .read_ref(&format!("refs/remotes/origin/{branch}"))?
         .context("fetched branch has no ref")?;
     repo.set_head(&Head::Branch((*branch).clone()))?;
-    fast_forward(&repo, branch, None, &tip)?;
-    Ok((repo, fetched.skipped))
+    fast_forward(repo, branch, None, &tip)?;
+    Ok(fetched.skipped)
 }
 
 #[cfg(test)]
