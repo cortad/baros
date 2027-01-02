@@ -181,7 +181,9 @@ baros log --oneline
 ```
 
 For each file that changed, `diff` reports how many bytes are new.
-It hashes the working tree without storing anything.
+It hashes the working tree without storing anything. `diff` also takes
+run IDs: a run stands for the files it ran on, uncommitted edits
+included, with any outputs it kept.
 
 Bring the change back into `main` and delete the branch.
 

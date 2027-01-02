@@ -62,11 +62,12 @@ pub enum Command {
         /// A run id or a revision; HEAD when left out
         target: Option<String>,
     },
-    /// List the files that differ between two versions, and how much of each is new
+    /// List the files that differ between two versions or runs, and how much of each is new
     Diff {
-        /// The version to compare from; HEAD when left out
+        /// The version or run to compare from; HEAD when left out. A run stands for the files
+        /// it ran on, uncommitted edits included, with its kept outputs
         from: Option<String>,
-        /// The version to compare to; the working tree when left out
+        /// The version or run to compare to; the working tree when left out
         to: Option<String>,
     },
     /// List, create or delete branches

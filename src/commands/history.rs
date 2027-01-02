@@ -2,10 +2,10 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::compare::{all_runs, describe};
+use crate::compare::{all_runs, describe, run_files};
 use crate::history::{chunks, first_parents, shared};
 use crate::id::Id;
-use crate::object::{Commit, Kind};
+use crate::object::{Commit, Kind, check_run_id};
 use crate::output::{bold, clean, date, dim, duration, green, metrics, number, red, size, yellow};
 use crate::remote;
 use crate::repo::{Head, Repo};
@@ -194,24 +194,29 @@ pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Lists what changed between two versions, or from one to the working tree. The working tree
-/// is hashed without storing anything, so looking costs no space.
+/// Lists what changed between two versions or runs, or from one to the working tree. The working
+/// tree is hashed without storing anything, so looking costs no space.
 pub fn diff(repo: &Repo, from: Option<&str>, to: Option<&str>) -> Result<()> {
     let before = match from {
-        Some(rev) => flatten(repo, &repo.commit(&repo.resolve(rev)?)?.tree)?,
+        Some(rev) => flatten(repo, &files_of(repo, rev)?)?,
         None => match repo.head_commit()? {
             Some(head) => flatten(repo, &repo.commit(&head)?.tree)?,
             None => Snapshot::new(),
         },
     };
     let (after, lists) = match to {
-        Some(rev) => (
-            flatten(repo, &repo.commit(&repo.resolve(rev)?)?.tree)?,
-            Lists::new(),
-        ),
+        Some(rev) => (flatten(repo, &files_of(repo, rev)?)?, Lists::new()),
         None => worktree::current_unstored(repo)?,
     };
     print_changes(repo, &before, &after, &lists)
+}
+
+/// The files `rev` names: a run's as it left them, uncommitted edits included, or a revision's.
+fn files_of(repo: &Repo, rev: &str) -> Result<Id> {
+    if check_run_id(rev).is_ok() && repo.read_ref(&format!("refs/runs/{rev}"))?.is_some() {
+        return run_files(repo, &repo.run(rev)?);
+    }
+    Ok(repo.commit(&repo.resolve(rev)?)?.tree)
 }
 
 fn print_changes(repo: &Repo, before: &Snapshot, after: &Snapshot, lists: &Lists) -> Result<()> {

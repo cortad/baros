@@ -40,16 +40,21 @@ pub struct Subject {
     pub kept: HashSet<Id>,
 }
 
+/// The tree of the files a run leaves: its kept outputs with the files it ran on, or without
+/// outputs those files alone, uncommitted edits included.
+pub fn run_files(repo: &Repo, run: &Run) -> Result<Id> {
+    match run.output {
+        Some(output) => Ok(repo.commit(&output)?.tree),
+        None => Ok(run.snapshot),
+    }
+}
+
 pub fn subject(repo: &Repo, runs: &[Run], arg: &str) -> Result<Subject> {
     if let Some(run) = runs.iter().find(|r| r.id == arg) {
-        let files = match run.output {
-            Some(output) => repo.commit(&output)?.tree,
-            None => run.snapshot,
-        };
         return Ok(Subject {
             label: arg.to_owned(),
             run: Some(run.clone()),
-            files,
+            files: run_files(repo, run)?,
             kept: kept(repo, Some(run))?,
         });
     }
