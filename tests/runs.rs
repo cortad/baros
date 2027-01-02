@@ -176,6 +176,27 @@ fn outputs_that_never_appear_are_named_in_the_warning() {
 }
 
 #[test]
+fn a_mistyped_run_points_at_the_list_of_runs() {
+    let r = repo();
+    fs::write(r.root.join("a"), "a").unwrap();
+    ok(&r.root, &["add", "a"]);
+    ok(&r.root, &["commit", "-m", "A"]);
+    for args in [
+        &["show", "k3x9p2mqzzzzz"][..],
+        &["checkout", "k3x9p2mqzzzzz"],
+        &["diff", "k3x9p2mqzzzzz"],
+        &["compare", "HEAD", "k3x9p2mqzzzzz"],
+    ] {
+        let err = fails(&r.root, args);
+        assert!(
+            err.contains("unknown revision or run \"k3x9p2mqzzzzz\"")
+                && err.contains("and `baros runs`)"),
+            "{args:?}: {err}"
+        );
+    }
+}
+
+#[test]
 fn a_command_that_cannot_start_leaves_nothing_behind() {
     let r = repo();
     assert!(fails(&r.root, &["run", "--", "/no/such/program"]).contains("cannot start"));
