@@ -76,5 +76,3 @@ is often enough.
 Contributions are licensed under the [MIT License](LICENSE-MIT)
 or the [Apache License, Version 2.0](LICENSE-APACHE), at the user's
 option.
-
-Please follow our [Code of Conduct](CODE_OF_CONDUCT.md).
