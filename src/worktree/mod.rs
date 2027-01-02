@@ -92,7 +92,7 @@ fn store(repo: &Repo, path: &str, before: &Metadata, was: Option<FileRef>) -> Re
 /// index: the outputs a run was asked to keep.
 pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
     let index = Index::load(repo)?;
-    let found = scan::scan(repo, &index, specs)?;
+    let found = scan::scan(repo, &index, specs)?.files;
     if found.is_empty() {
         bail!(
             "none of the outputs {} exist",
@@ -162,7 +162,7 @@ fn current_with(
 ) -> Result<Snapshot> {
     let _tree = repo.lock_worktree()?;
     let index = Index::load(repo)?;
-    let found = scan::scan(repo, &index, &[String::new()])?;
+    let found = scan::scan(repo, &index, &[String::new()])?.files;
     let tracked: Vec<(&String, &Entry)> = index
         .entries
         .iter()

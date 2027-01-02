@@ -34,6 +34,18 @@ pub fn add(repo: &Repo, cwd: &Path, paths: &[String]) -> Result<()> {
     for path in &added.restaged {
         eprintln!("warning: {path} was staged by another process meanwhile; its version stays");
     }
+    match added.links.as_slice() {
+        [] => {}
+        [link] => eprintln!(
+            "left out the symbolic link {}: baros does not track links, so a clone will not have it",
+            clean(link)
+        ),
+        [first, ..] => eprintln!(
+            "left out {} symbolic links, such as {}: baros does not track links, so a clone will not have them (see `baros status`)",
+            added.links.len(),
+            clean(first)
+        ),
+    }
     Ok(())
 }
 
@@ -92,6 +104,12 @@ pub fn status(repo: &Repo, short: bool) -> Result<()> {
         println!("\nUntracked files:");
         for path in &status.untracked {
             println!("\t{}", red(&clean(path)));
+        }
+    }
+    if !status.links.is_empty() {
+        println!("\nSymbolic links, which baros does not track or push:");
+        for path in &status.links {
+            println!("\t{}", clean(path));
         }
     }
     if status.is_clean() && status.untracked.is_empty() {

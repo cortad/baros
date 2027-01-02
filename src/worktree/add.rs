@@ -2,7 +2,7 @@ use std::fs::{self, Metadata};
 
 use anyhow::{Result, bail};
 
-use super::scan::scan;
+use super::scan::{self, scan};
 use super::{Spec, covered, covers, deltas, store};
 use crate::index::{Entry, Index, Stat, is_exec};
 use crate::output::clean;
@@ -16,6 +16,8 @@ pub struct Added {
     pub removed: usize,
     /// Files another process staged while this one was hashing them, left as it staged them.
     pub restaged: Vec<String>,
+    /// Symbolic links to files under the paths given, which were left out.
+    pub links: Vec<String>,
 }
 
 /// Stages the files under `specs`: changed files are chunked and stored on every core, files
@@ -25,7 +27,10 @@ pub struct Added {
 pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
     let _tree = repo.lock_worktree()?;
     let before = Index::load(repo)?;
-    let found = scan(repo, &before, specs)?;
+    let scan::Found {
+        files: found,
+        links,
+    } = scan(repo, &before, specs)?;
     for spec in specs.iter().filter(|spec| !spec.is_empty()) {
         if !found.keys().any(|p| covers(spec, p)) && !before.entries.keys().any(|p| covers(spec, p))
         {
@@ -106,6 +111,7 @@ pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
         bytes,
         removed,
         restaged,
+        links,
     })
 }
 

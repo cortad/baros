@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use ignore::{DirEntry, WalkBuilder, WalkState};
@@ -13,19 +13,24 @@ use crate::output::clean;
 use crate::pool;
 use crate::repo::{DIR, Repo};
 
+pub(super) struct Found {
+    pub files: BTreeMap<String, Metadata>,
+    /// Symbolic links to anything but a directory, which no version can hold.
+    pub links: Vec<String>,
+}
+
 /// The files on disk under `specs`: everything the walk finds outside `.baros`, `.git` and what
 /// `.barosignore` excludes, plus tracked files the ignore rules hide, which stay tracked. Both
 /// are left out as files too, the pointers that git and `baros worktree add` leave in a working
 /// tree, and so is any directory holding a `.baros` of its own: another repository, or another
 /// working tree of this one. Files a killed baros left half written, which carry its temporary
-/// prefix, are never listed.
-pub(super) fn scan(
-    repo: &Repo,
-    index: &Index,
-    specs: &[Spec],
-) -> Result<BTreeMap<String, Metadata>> {
+/// prefix, are never listed. Links to files come back apart, so that callers can say they were
+/// left out.
+pub(super) fn scan(repo: &Repo, index: &Index, specs: &[Spec]) -> Result<Found> {
     let root = repo.root.clone();
     let filter_specs = specs.to_vec();
+    let links = Arc::new(Mutex::new(Vec::new()));
+    let seen_links = Arc::clone(&links);
     let mut walk = WalkBuilder::new(&repo.root);
     walk.standard_filters(false)
         .add_custom_ignore_filename(IGNORE_FILE)
@@ -52,9 +57,14 @@ pub(super) fn scan(
             {
                 return false;
             }
-            filter_specs
+            let wanted = filter_specs
                 .iter()
-                .any(|s| covers(s, rel) || covers(rel, s))
+                .any(|s| covers(s, rel) || covers(rel, s));
+            if wanted && entry.path_is_symlink() && !entry.path().is_dir() {
+                let mut seen = seen_links.lock().unwrap_or_else(|e| e.into_inner());
+                seen.push(rel.to_owned());
+            }
+            wanted
         });
     let mut found: BTreeMap<String, Metadata> = if index.entries.len() < PARALLEL_FROM {
         walk.build()
@@ -77,7 +87,12 @@ pub(super) fn scan(
             found.insert(path.clone(), meta);
         }
     }
-    Ok(found)
+    let mut links = std::mem::take(&mut *links.lock().unwrap_or_else(|e| e.into_inner()));
+    links.sort();
+    Ok(Found {
+        files: found,
+        links,
+    })
 }
 
 /// How many tracked files make a working tree worth walking on every core. Below it the threads

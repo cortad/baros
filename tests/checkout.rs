@@ -113,6 +113,32 @@ fn checkout_never_deletes_through_a_link() {
     assert!(ok(&r.root, &["status"]).contains("On branch main"));
 }
 
+/// Bug hunt #6: with `ck/latest.pt -> step-1000.pt`, `add .` and `status` never mentioned the
+/// link, and a clone was missing it.
+#[test]
+fn a_link_to_a_file_is_named_where_it_is_left_out() {
+    let r = repo();
+    fs::create_dir(r.root.join("ck")).unwrap();
+    fs::write(r.root.join("ck/step-1000.pt"), "w\n").unwrap();
+    std::os::unix::fs::symlink("step-1000.pt", r.root.join("ck/latest.pt")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), r.root.join("data")).unwrap();
+
+    let added = said(&r.root, &["add", "."]);
+    assert!(
+        added.contains("left out the symbolic link ck/latest.pt"),
+        "{added}"
+    );
+    let status = ok(&r.root, &["status"]);
+    assert!(
+        status.contains("Symbolic links, which baros does not track")
+            && status.contains("ck/latest.pt"),
+        "{status}"
+    );
+    assert!(!status.contains("data"), "{status}");
+    assert_eq!(ok(&r.root, &["status", "-s"]), "A  ck/step-1000.pt\n");
+}
+
 #[test]
 fn a_linked_dataset_directory_stays_usable() {
     let r = repo();
