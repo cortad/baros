@@ -150,6 +150,31 @@ fn names_that_cannot_sit_side_by_side_are_refused() {
 }
 
 #[test]
+fn names_that_read_as_revisions_are_refused() {
+    let r = repo();
+    fs::write(r.root.join("a"), "1").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    for args in [
+        &["branch", "HEAD"][..],
+        &["branch", "a..b"],
+        &["switch", "-c", "HEAD"],
+        &["tag", "HEAD"],
+        &["tag", "v1..v2"],
+        &["worktree", "add", "../other", "-b", "HEAD"],
+    ] {
+        let refused = fails(&r.root, args);
+        assert!(
+            refused.contains("reads as a revision"),
+            "{args:?}: {refused}"
+        );
+    }
+    assert_eq!(ok(&r.root, &["branch"]), "* main\n");
+    assert!(ok(&r.root, &["tag"]).is_empty());
+    assert!(!r.root.with_file_name("other").exists());
+}
+
+#[test]
 fn a_new_branch_carries_uncommitted_work() {
     let r = repo();
     fs::write(r.root.join("a"), "1").unwrap();

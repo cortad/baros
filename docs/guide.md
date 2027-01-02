@@ -254,6 +254,10 @@ have uncommitted changes.
 The exception is `baros switch -c`. It creates a branch at the current
 commit and keeps your changes as they are.
 
+Branch and tag names use letters, digits, `.`, `_`, `-` and `/`.
+baros refuses a new branch or tag named `HEAD` or containing `..`,
+since those read as revisions.
+
 Both commands refuse to overwrite a file the index doesn't track, even
 if it's ignored. If the file already has exactly the contents and
 executable bit being checked out, baros leaves it in place and starts
