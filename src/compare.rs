@@ -104,7 +104,7 @@ pub fn table(repo: &Repo, subjects: &[Subject]) -> Result<String> {
     ));
     rows.push(("author".into(), cell(&|r| r.author.name.clone())));
     rows.push(("host".into(), cell(&|r| r.host.clone())));
-    rows.push(("took".into(), cell(&|r| duration(r.ended - r.started))));
+    rows.push(("took".into(), cell(&|r| duration(r.took()))));
     rows.push(("outcome".into(), cell(&|r| describe(r.outcome))));
 
     let keys: BTreeSet<&str> = runs

@@ -152,7 +152,7 @@ pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
         println!(
             "Started: {}, took {}",
             date(run.started / 1000),
-            duration(run.ended - run.started)
+            duration(run.took())
         );
         println!("Outcome: {}", describe(run.outcome));
         println!("Command: {}", clean(&run.command.join(" ")));

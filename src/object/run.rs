@@ -56,6 +56,12 @@ impl Run {
             .map(|&(_, v)| v)
     }
 
+    /// How long the run took, in milliseconds. A record from a remote may hold any two times,
+    /// so the difference saturates instead of overflowing.
+    pub fn took(&self) -> i64 {
+        self.ended.saturating_sub(self.started)
+    }
+
     pub fn param(&self, key: &str) -> Option<&str> {
         self.params
             .iter()
