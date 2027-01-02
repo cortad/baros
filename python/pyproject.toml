@@ -1,0 +1,14 @@
+[build-system]
+requires = ["flit_core==4.2.0"]
+build-backend = "flit_core.buildapi"
+
+[project]
+name = "baros"
+dynamic = ["version", "description"]
+requires-python = ">=3.8"
+license = "MIT OR Apache-2.0"
+license-files = ["LICENSE-APACHE", "LICENSE-MIT"]
+dependencies = []
+
+[project.urls]
+Source = "https://github.com/cortad/baros"

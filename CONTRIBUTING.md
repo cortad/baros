@@ -33,7 +33,12 @@ cargo test --locked
 ```
 
 With Python 3 installed, the test suite also runs the
-[four-agent example](examples/agents/run.sh).
+[four-agent example](examples/agents/run.sh) and the tests of the
+Python package in [python/](python/). To run those alone:
+
+```sh
+python3 -I python/tests/test_log.py
+```
 
 CI runs the tests on Ubuntu and macOS and checks that baros still
 builds with Rust 1.89. It also runs cargo-deny, cargo-audit and the
