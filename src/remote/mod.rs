@@ -12,15 +12,50 @@ pub use fill::{fill, fill_lists};
 pub use push::push;
 pub use withheld::refuse_delete;
 
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use crate::output::clean;
 use crate::repo::Repo;
 
 /// The key `baros remote add` writes when it prepares a location. Opening a location without
 /// it fails, so a mistyped path or prefix is an error instead of a new, empty remote.
 const MARKER: &str = "baros";
+const MARKER_TEXT: &[u8] = b"baros remote 1\n";
+
+/// Whether `dir` is a directory remote. A working tree that holds one must never track,
+/// rewrite or delete its files: a checkout would rewind its refs or remove its objects.
+pub fn is_dir_remote(dir: &Path) -> bool {
+    let marker = dir.join(MARKER);
+    fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() <= 64)
+        && fs::read(&marker).is_ok_and(|bytes| bytes.starts_with(b"baros remote "))
+}
+
+/// Refuses a directory remote at `url`, resolved, inside the working tree at `root`. Paths are
+/// compared by the directories they reach, so `..`, links and another case cannot hide it.
+pub fn refuse_inside(url: &str, root: &Path) -> Result<()> {
+    if url.starts_with("s3://") {
+        return Ok(());
+    }
+    let Some(existing) = Path::new(url).ancestors().find(|p| p.exists()) else {
+        return Ok(());
+    };
+    let root_meta = fs::metadata(root)?;
+    let is_root = |dir: &Path| {
+        fs::metadata(dir).is_ok_and(|m| (m.dev(), m.ino()) == (root_meta.dev(), root_meta.ino()))
+    };
+    if fs::canonicalize(existing)?.ancestors().any(is_root) {
+        bail!(
+            "{} is inside this working tree, where `add .` would track the remote's files and a checkout would delete them; put the remote outside {}",
+            clean(url),
+            clean(&root.display().to_string())
+        );
+    }
+    Ok(())
+}
 
 /// Shared storage for a repository: a directory (a local disk, a cluster filesystem, a mounted
 /// volume) or an S3-compatible bucket. It holds the same objects and refs as `.baros` does,
@@ -92,7 +127,7 @@ pub fn create(url: &str, cwd: &Path) -> Result<(String, bool)> {
         Some(location) => s3::Bucket::open(location)?.verify()?,
         None => std::fs::create_dir_all(&url).with_context(|| format!("cannot create {url}"))?,
     }
-    let created = connect(&url)?.swap(MARKER, None, b"baros remote 1\n")?;
+    let created = connect(&url)?.swap(MARKER, None, MARKER_TEXT)?;
     Ok((url, created))
 }
 

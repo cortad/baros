@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -11,14 +11,15 @@ use crate::fs::TEMP_PREFIX;
 use crate::index::Index;
 use crate::output::clean;
 use crate::pool;
+use crate::remote::is_dir_remote;
 use crate::repo::{DIR, Repo};
 
 /// The files on disk under `specs`: everything the walk finds outside `.baros`, `.git` and what
 /// `.barosignore` excludes, plus tracked files the ignore rules hide, which stay tracked. Both
 /// are left out as files too, the pointers that git and `baros worktree add` leave in a working
 /// tree, and so is any directory holding a `.baros` of its own: another repository, or another
-/// working tree of this one. Files a killed baros left half written, which carry its temporary
-/// prefix, are never listed.
+/// working tree of this one. A directory remote is left out even where its files are tracked.
+/// Files a killed baros left half written, which carry its temporary prefix, are never listed.
 pub(super) fn scan(
     repo: &Repo,
     index: &Index,
@@ -48,7 +49,8 @@ pub(super) fn scan(
                 return true;
             }
             if entry.file_type().is_some_and(|t| t.is_dir())
-                && fs::symlink_metadata(entry.path().join(DIR)).is_ok()
+                && (fs::symlink_metadata(entry.path().join(DIR)).is_ok()
+                    || is_dir_remote(entry.path()))
             {
                 return false;
             }
@@ -70,14 +72,34 @@ pub(super) fn scan(
         .keys()
         .filter(|p| covered(specs, p) && !found.contains_key(*p))
         .collect();
+    let mut remotes = Remotes::default();
     for path in hidden {
         if let Ok(meta) = fs::symlink_metadata(repo.root.join(path))
             && meta.is_file()
+            && remotes.holding(&repo.root, path).is_none()
         {
             found.insert(path.clone(), meta);
         }
     }
     Ok(found)
+}
+
+/// The directory remotes in a working tree, each directory looked at once.
+#[derive(Default)]
+pub(super) struct Remotes(HashMap<String, bool>);
+
+impl Remotes {
+    /// The directory on the way to `path` that holds a remote, if one does.
+    pub(super) fn holding<'a>(&mut self, root: &Path, path: &'a str) -> Option<&'a str> {
+        path.match_indices('/')
+            .map(|(i, _)| &path[..i])
+            .find(|dir| {
+                *self
+                    .0
+                    .entry((*dir).to_owned())
+                    .or_insert_with(|| is_dir_remote(&root.join(dir)))
+            })
+    }
 }
 
 /// How many tracked files make a working tree worth walking on every core. Below it the threads

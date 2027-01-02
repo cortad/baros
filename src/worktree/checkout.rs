@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use super::hash;
-use super::scan::refuse_links;
+use super::scan::{Remotes, refuse_links};
 use super::status::{Status, status};
 use crate::chunk;
 use crate::fs::temp_file;
@@ -89,6 +89,20 @@ pub fn checkout(
         .iter()
         .filter(|(p, leaf)| current.get(*p) != Some(leaf) || changed.contains(p))
         .collect();
+    let mut remotes = Remotes::default();
+    for path in removals
+        .iter()
+        .copied()
+        .chain(writes.iter().map(|&(p, _)| p))
+    {
+        if let Some(remote) = remotes.holding(&repo.root, path) {
+            bail!(
+                "{} is in the remote at {}, and a checkout never writes or deletes a remote's files; move the remote out of the working tree first",
+                clean(path),
+                clean(remote)
+            );
+        }
+    }
     let way = in_the_way(repo, &writes, &current, &removals, local)?;
     let kept: HashSet<&str> = way.kept.iter().map(|(path, _)| path.as_str()).collect();
     writes.retain(|(path, _)| !kept.contains(path.as_str()));

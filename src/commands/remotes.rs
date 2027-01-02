@@ -31,6 +31,7 @@ pub fn remote(repo: &Repo, cwd: &Path, action: Option<RemoteAction>) -> Result<(
             if repo.config()?.get(&format!("remote.{name}.url")).is_some() {
                 bail!("a remote named {name} already exists");
             }
+            remote::refuse_inside(&remote::resolve(&url, cwd)?, &repo.root)?;
             let (url, created) = remote::create(&url, cwd)?;
             let _lock = repo.lock()?;
             let mut config = repo.config()?;
