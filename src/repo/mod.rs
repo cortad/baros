@@ -164,7 +164,12 @@ impl Repo {
         let id = self
             .read_ref(&format!("refs/runs/{name}"))?
             .with_context(|| format!("no run named {name} (see `baros runs`)"))?;
-        Run::decode(&self.store.read(&id)?).with_context(|| format!("run {name} is corrupt"))
+        self.run_record(name, &id)
+    }
+
+    /// The record `id` that the ref of run `name` points at, or pointed at when it was listed.
+    pub fn run_record(&self, name: &str, id: &Id) -> Result<Run> {
+        Run::decode(&self.store.read(id)?).with_context(|| format!("run {name} is corrupt"))
     }
 
     pub fn config(&self) -> Result<Config> {
