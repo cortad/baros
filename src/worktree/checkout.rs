@@ -142,6 +142,12 @@ pub fn checkout(
     let written = pool::map(pool::cores(), &writes, |w| write(w, per_file));
 
     repo.store.persist()?;
+    // A checkout that stopped leaves the index at the commit HEAD still names, so the files it
+    // wrote show as unstaged edits, which a commit leaves out, until it is run again.
+    let written: Vec<Stat> = written
+        .into_iter()
+        .collect::<Result<_>>()
+        .map_err(|e| e.context(local.partway(repo)))?;
     let _lock = repo.lock()?;
     let mut next = Index::load(repo)?;
     next.entries.retain(|p, _| target.contains_key(p));
@@ -154,19 +160,9 @@ pub fn checkout(
             },
         );
     }
-    let mut failed = None;
-    for (&(path, leaf), result) in writes.iter().zip(written) {
-        match result {
-            Ok(stat) => {
-                next.entries
-                    .insert(path.clone(), Entry { leaf: *leaf, stat });
-            }
-            Err(e) => failed = failed.or(Some(e)),
-        }
-    }
-    if let Some(e) = failed {
-        next.save(repo)?;
-        return Err(e.context(local.partway(repo)));
+    for (&(path, leaf), stat) in writes.iter().zip(written) {
+        next.entries
+            .insert(path.clone(), Entry { leaf: *leaf, stat });
     }
     next.save(repo)?;
     then()
