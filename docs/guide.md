@@ -979,6 +979,10 @@ You can inspect runs and compare their results after fetching.
 `clone` initializes a repository, fetches the history and checks out
 `main`, or the first branch if the remote has no `main`.
 
+A clone that fails removes what it made. A clone that is killed
+can't, so baros refuses to work in the directory it left and tells
+you to delete it and clone again.
+
 If a remote reference differs from another only in case, or nests
 under another name, `fetch` skips the conflicting reference and prints
 a warning naming the other one.

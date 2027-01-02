@@ -228,6 +228,51 @@ fn a_hostile_remote_cannot_write_outside_the_tree() {
     }
 }
 
+/// Bug hunt #8: a clone killed partway left the runs and some files, `status` said `On branch
+/// main`, and `branch` listed nothing. The kill comes once the checkout has started writing.
+#[test]
+fn a_clone_killed_partway_is_refused_until_cloned_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (ana, shared) = (dir.path().join("ana"), dir.path().join("shared"));
+    fs::create_dir(&ana).unwrap();
+    ok(&ana, &["init"]);
+    fs::write(ana.join("weights.bin"), noise(24 << 20, 3)).unwrap();
+    ok(&ana, &["add", "."]);
+    ok(&ana, &["commit", "-m", "Weights"]);
+    ok(
+        &ana,
+        &["remote", "add", "origin", &shared.display().to_string()],
+    );
+    ok(&ana, &["push"]);
+
+    for attempt in 0..40 {
+        let name = format!("c{attempt}");
+        let dest = dir.path().join(&name);
+        let mut child = command(dir.path(), &["clone", &shared.display().to_string(), &name])
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        while child.try_wait().unwrap().is_none() {
+            let writing = fs::read_dir(&dest)
+                .map(|entries| entries.flatten().any(|e| e.file_name() != ".baros"))
+                .unwrap_or(false);
+            if writing {
+                child.kill().unwrap();
+                break;
+            }
+        }
+        child.wait().unwrap();
+        if dest.join(".baros/refs/heads/main").exists() {
+            continue;
+        }
+        let refused = fails(&dest, &["status"]);
+        assert!(refused.contains("stopped before it finished"), "{refused}");
+        assert!(fails(&dest, &["fetch"]).contains("baros clone"));
+        return;
+    }
+    panic!("no clone was caught before it finished");
+}
+
 #[test]
 fn racing_pushes_to_one_branch_lose_no_commit() {
     let (dir, _ana, _, shared) = remote_pair();

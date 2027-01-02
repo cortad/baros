@@ -22,6 +22,9 @@ use crate::store::Store;
 
 pub const DIR: &str = ".baros";
 
+/// A file in a repository's directory while `baros clone` is still making it.
+pub const UNFINISHED_CLONE: &str = "cloning";
+
 pub struct Repo {
     /// The working tree.
     pub root: PathBuf,
@@ -84,6 +87,13 @@ impl Repo {
         loop {
             let marker = root.join(DIR);
             if marker.join("HEAD").is_file() {
+                if marker.join(UNFINISHED_CLONE).exists() {
+                    bail!(
+                        "{} holds a clone that was stopped before it finished; delete it and run \
+                         `baros clone` again",
+                        root.display()
+                    );
+                }
                 return Ok(Repo::at(root.to_owned()));
             }
             if marker.is_file() {
