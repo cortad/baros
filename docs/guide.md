@@ -220,6 +220,20 @@ If you pipe output to a reader that stops early, as in
 `baros log | head`, baros exits quietly. A run whose output is cut
 short this way still writes its record.
 
+### Repositories owned by another user
+
+baros looks for `.baros` in the current directory and then in each
+parent. It refuses a repository that another user owns. On a shared
+volume such as `/scratch`, anyone could otherwise create
+`/scratch/.baros` and collect the files of every project below it.
+
+To use a repository that a user you trust owns, add its working tree
+to `BAROS_SAFE_DIRECTORIES`. Separate several paths with colons.
+
+```sh
+export BAROS_SAFE_DIRECTORIES=/shared/projects/detector
+```
+
 ### Author information
 
 Set your name and email address once per repository.
