@@ -210,28 +210,20 @@ impl Remote for Bucket {
 
     fn list(&self, prefix: &str) -> Result<Vec<String>> {
         let full = format!("{}{prefix}", self.prefix);
-        let mut keys = Vec::new();
-        let mut token: Option<String> = None;
-        loop {
+        let page = |token: Option<&str>| -> Result<String> {
             let mut query = vec![("list-type", "2"), ("prefix", full.as_str())];
-            if let Some(token) = &token {
+            if let Some(token) = token {
                 query.push(("continuation-token", token));
             }
             let mut response = self.send("GET", &self.url(None, &query), &[], b"")?;
             check(&mut response, &format!("list {prefix}"))?;
-            let xml = response
+            Ok(response
                 .body_mut()
                 .with_config()
                 .limit(64 << 20)
-                .read_to_string()?;
-            keys.extend(
-                tags(&xml, "Key").filter_map(|k| k.strip_prefix(&self.prefix).map(str::to_owned)),
-            );
-            token = tags(&xml, "NextContinuationToken").next();
-            if tags(&xml, "IsTruncated").next().as_deref() != Some("true") || token.is_none() {
-                return Ok(keys);
-            }
-        }
+                .read_to_string()?)
+        };
+        listed(&self.prefix, prefix, page)
     }
 
     fn swap(&self, key: &str, old: Option<&[u8]>, new: &[u8]) -> Result<bool> {
@@ -245,6 +237,49 @@ impl Remote for Bucket {
             _ => Ok(false),
         }
     }
+}
+
+/// Most bytes of key names one listing keeps. A remote has one key per branch, tag and run,
+/// short enough that this holds millions of them.
+const MAX_LISTED: usize = 64 << 20;
+
+/// Most pages one listing reads. S3 returns up to 1,000 keys a page.
+const MAX_PAGES: usize = 10_000;
+
+/// Every key in the pages `page` returns, with the bucket's `base` prefix taken off. The server
+/// says when the listing ends, so a listing stops with an error when it repeats a token, passes
+/// `MAX_PAGES` or holds more than `MAX_LISTED` bytes of names, before it can exhaust memory.
+fn listed(
+    base: &str,
+    prefix: &str,
+    mut page: impl FnMut(Option<&str>) -> Result<String>,
+) -> Result<Vec<String>> {
+    let mut keys = Vec::new();
+    let mut bytes = 0;
+    let mut token: Option<String> = None;
+    for _ in 0..MAX_PAGES {
+        let xml = page(token.as_deref())?;
+        for key in tags(&xml, "Key").filter_map(|k| k.strip_prefix(base).map(str::to_owned)) {
+            bytes += key.len();
+            if bytes > MAX_LISTED {
+                bail!(
+                    "the bucket lists more than 64 MiB of key names under {prefix}, more than a baros remote holds"
+                );
+            }
+            keys.push(key);
+        }
+        let next = tags(&xml, "NextContinuationToken").next();
+        if tags(&xml, "IsTruncated").next().as_deref() != Some("true") || next.is_none() {
+            return Ok(keys);
+        }
+        if next == token {
+            bail!("the bucket gave the same continuation token twice while listing {prefix}");
+        }
+        token = next;
+    }
+    bail!(
+        "the bucket listed more than {MAX_PAGES} pages under {prefix}, more than a baros remote holds"
+    )
 }
 
 /// Turns an error response into an error that carries S3's own code and message.
@@ -345,5 +380,59 @@ mod tests {
             ["p/refs/heads/main", "p/refs/runs/k3x9&"]
         );
         assert_eq!(tags(xml, "IsTruncated").next().as_deref(), Some("false"));
+    }
+
+    fn page(keys: &[&str], next: Option<&str>) -> String {
+        let keys: String = keys.iter().map(|k| format!("<Key>{k}</Key>")).collect();
+        match next {
+            Some(token) => format!(
+                "{keys}<IsTruncated>true</IsTruncated><NextContinuationToken>{token}</NextContinuationToken>"
+            ),
+            None => format!("{keys}<IsTruncated>false</IsTruncated>"),
+        }
+    }
+
+    #[test]
+    fn a_listing_follows_its_pages() {
+        let mut asked = Vec::new();
+        let keys = listed("p/", "refs/", |token| {
+            asked.push(token.map(str::to_owned));
+            Ok(match token {
+                None => page(&["p/refs/heads/main"], Some("t1")),
+                Some(_) => page(&["p/refs/tags/v1"], None),
+            })
+        })
+        .unwrap();
+        assert_eq!(keys, ["refs/heads/main", "refs/tags/v1"]);
+        assert_eq!(asked, [None, Some("t1".to_owned())]);
+    }
+
+    #[test]
+    fn a_listing_that_never_ends_stops() {
+        let mut pages = 0;
+        let error = listed("", "refs/", |_| {
+            pages += 1;
+            Ok(page(&[], Some(&pages.to_string())))
+        })
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("more than 10000 pages"),
+            "{error}"
+        );
+        assert_eq!(pages, MAX_PAGES);
+
+        let error = listed("", "refs/", |_| Ok(page(&["refs/runs/a"], Some("same"))));
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("same continuation token twice"), "{error}");
+
+        let name = format!("refs/runs/{}", "a".repeat(1 << 20));
+        let mut pages = 0;
+        let error = listed("", "refs/", |_| {
+            pages += 1;
+            Ok(page(&[&name], Some(&pages.to_string())))
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("64 MiB of key names"), "{error}");
+        assert_eq!(pages, 64);
     }
 }
