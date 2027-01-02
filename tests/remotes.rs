@@ -452,3 +452,26 @@ fn a_list_that_repeats_one_chunk_past_any_real_file_is_refused() {
     assert!(out.contains("more than 65536 times"), "{out}");
     assert!(!dir.path().join("victim").exists());
 }
+
+#[test]
+fn a_checkout_larger_than_the_free_space_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    let chunk = plant(&shared, b"A");
+    let list = plant(&shared, format!("list\n{chunk} 1\n{chunk} 1\n").as_bytes());
+    // The list does not add up to the size, so only a check made before any list is read
+    // refuses this with the sizes.
+    plant_main(
+        &shared,
+        &format!("- list {list} {} model.safetensors\n", 1u64 << 60),
+    );
+    let out = fails(
+        dir.path(),
+        &["clone", &shared.display().to_string(), "victim"],
+    );
+    assert!(
+        out.contains("writes 1024 PiB") && out.contains("free"),
+        "{out}"
+    );
+    assert!(!dir.path().join("victim").exists());
+}
