@@ -2,21 +2,33 @@
 
 use super::MASK;
 
-/// A word of a name that ends with one of these marks the name as holding a credential.
-const SECRET_WORDS: [&str; 13] = [
+/// A word of a name that ends with one of these marks the name as holding a credential, as
+/// `hftoken` and `PGPASSWORD` do.
+const SECRET_WORDS: [&str; 10] = [
     "token",
-    "key",
     "secret",
     "password",
     "passwd",
     "passphrase",
     "credential",
     "credentials",
-    "auth",
     "authorization",
-    "sig",
     "signature",
     "cookie",
+];
+
+/// Words too short to match as the end of another, since `monkey`, `hotkey` and `turkey` end
+/// in `key`: a word of a name that is one of these marks it as holding a credential.
+const WHOLE_WORDS: [&str; 9] = [
+    "key",
+    "auth",
+    "sig",
+    "apikey",
+    "accesskey",
+    "secretkey",
+    "privatekey",
+    "passkey",
+    "oauth",
 ];
 
 /// Short words that mark a credential only as the last word of a name, so that `DB_PASS`,
@@ -30,11 +42,11 @@ const QUALIFIERS: [&str; 12] = [
 ];
 
 /// Whether a name says it holds a credential: one of its words, split at punctuation and at
-/// case changes and without trailing digits, ends with one of [`SECRET_WORDS`] or is the last
-/// word and one of [`LAST_WORDS`], and its last word is not one of the [`QUALIFIERS`].
-/// `HF_TOKEN_2`, `apiKey`, `API_KEY2`, `--auth-header`, `PGPASSWORD` and `DB_PASS` do;
-/// `max_tokens`, `tokenizer`, `pad_token_id`, `num_key_value_heads`, `--no-token-cache` and
-/// `author` do not.
+/// case changes and without trailing digits, ends with one of [`SECRET_WORDS`], is one of
+/// [`WHOLE_WORDS`], or is the last word and one of [`LAST_WORDS`], and its last word is not one
+/// of the [`QUALIFIERS`]. `HF_TOKEN_2`, `apiKey`, `API_KEY2`, `--auth-header`, `PGPASSWORD`
+/// and `DB_PASS` do; `max_tokens`, `tokenizer`, `pad_token_id`, `num_key_value_heads`,
+/// `--no-token-cache`, `--monkey` and `author` do not.
 pub(super) fn is_secret(name: &str) -> bool {
     let mut words = vec![String::new()];
     let mut lower_before = false;
@@ -58,9 +70,10 @@ pub(super) fn is_secret(name: &str) -> bool {
     };
     !QUALIFIERS.contains(last)
         && (LAST_WORDS.contains(last)
-            || words
-                .iter()
-                .any(|word| SECRET_WORDS.iter().any(|secret| word.ends_with(secret))))
+            || words.iter().any(|word| {
+                WHOLE_WORDS.contains(word)
+                    || SECRET_WORDS.iter().any(|secret| word.ends_with(secret))
+            }))
 }
 
 /// The part of a name worth printing: what follows the last `?`, `&`, `;`, `/` or quote, so a

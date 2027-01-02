@@ -1170,9 +1170,11 @@ with `***`. The command itself receives its original arguments.
 baros splits names into words at punctuation and changes in case,
 ignores trailing digits and compares words without regard to case.
 
-A value is masked when any word ends in `token`, `key`, `secret`,
-`password`, `passwd`, `passphrase`, `credential`, `credentials`, `auth`,
-`authorization`, `sig`, `signature` or `cookie`.
+A value is masked when any word ends in `token`, `secret`, `password`,
+`passwd`, `passphrase`, `credential`, `credentials`, `authorization`,
+`signature` or `cookie`, or is `key`, `auth`, `sig`, `apikey`,
+`accesskey`, `secretkey`, `privatekey`, `passkey` or `oauth`. The
+short words count only as whole words, so `--monkey` keeps its value.
 
 Names ending in the word `pass`, `pwd` or `pat` also qualify.
 
