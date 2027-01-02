@@ -107,9 +107,9 @@ baros remote add origin s3://bucket/experiments
 baros push
 ```
 
-Back on your laptop, `baros clone s3://bucket/experiments` once, then
-`baros fetch`, brings down the history and run
-records. You can compare experiments without downloading the weights.
+Back on your laptop, clone once with `baros clone s3://bucket/experiments`.
+After that, `baros fetch` brings down the history and run records.
+You can compare experiments without downloading the weights.
 
 [Remote setup](docs/guide.md#remotes) · [What gets shared](docs/guide.md#what-gets-shared)
 
