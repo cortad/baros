@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use super::hash;
-use super::scan::refuse_links;
+use super::scan::{Names, refuse_links};
 use super::status::{Status, status};
 use crate::chunk;
 use crate::fs::temp_file;
@@ -16,7 +16,7 @@ use crate::object::{FileRef, Kind};
 use crate::output::clean;
 use crate::pool;
 use crate::repo::{Head, Repo};
-use crate::snapshot::{Leaf, Snapshot};
+use crate::snapshot::{Leaf, Snapshot, fold_path};
 
 /// What a checkout does with changes it would lose.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -219,6 +219,7 @@ fn in_the_way(
         emptied: Vec::new(),
     };
     let mut checked = HashSet::new();
+    let mut names = Names::default();
     for &(path, leaf) in writes {
         let mut blocker = None;
         for (i, _) in path.match_indices('/') {
@@ -248,6 +249,15 @@ fn in_the_way(
                 way.emptied.push(path.clone());
             }
             Ok(_) if current.contains_key(path) => {}
+            // Another spelling of the path, such as a file renamed from `Model.bin` to
+            // `model.bin` on macOS. A removal that clears it runs first; anything else there
+            // is not what the target holds, whatever its bytes.
+            Ok(_) if !names.has(&repo.root, path) => {
+                let folded = fold_path(path);
+                if !removals.iter().any(|r| fold_path(r) == folded) {
+                    blocker = Some(path.clone());
+                }
+            }
             Ok(meta) if meta.is_file() => {
                 if is_exec(&meta) == leaf.exec && hash(repo, path)? == leaf.content {
                     way.kept.push((path.clone(), Stat::of(&meta)));

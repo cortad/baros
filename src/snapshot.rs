@@ -4,7 +4,7 @@ use std::rc::Rc;
 use anyhow::{Result, bail};
 
 use crate::id::Id;
-use crate::object::{Entry, FileRef, Kind, Tree};
+use crate::object::{Entry, FileRef, Kind, Tree, fold};
 use crate::repo::Repo;
 use crate::store::Store;
 
@@ -63,7 +63,9 @@ pub const MAX_FILES: usize = 10_000_000;
 const MAX_ENTRIES: usize = 2 * MAX_FILES;
 const MAX_PATH_BYTES: usize = 1 << 30;
 
-/// Refuses a snapshot that names a path as both a file and a directory, which no disk can hold.
+/// Refuses a snapshot that names a path as both a file and a directory, which no disk can hold,
+/// or holds two paths that macOS takes for one: checking both out writes one file twice, and
+/// which bytes are left depends on timing.
 pub fn check_paths(snapshot: &Snapshot) -> Result<()> {
     for path in snapshot.keys() {
         let inside = format!("{path}/");
@@ -75,7 +77,56 @@ pub fn check_paths(snapshot: &Snapshot) -> Result<()> {
             bail!("{path:?} is both a file and a directory");
         }
     }
+    if let Some((a, b)) = folded_clash(snapshot.keys().map(String::as_str)) {
+        bail!("{}", clash(a, b));
+    }
     Ok(())
+}
+
+/// What a refusal of two paths that differ only in case or normalization says.
+pub fn clash(a: &str, b: &str) -> String {
+    format!(
+        "{a:?} and {b:?} are one path on disks that ignore case or Unicode normalization, as macOS does"
+    )
+}
+
+/// The first two paths, or directories on the way to them, that differ only in case or in
+/// Unicode normalization. Directories the path before already went through are not looked up
+/// again, so paths in order cost about one lookup each.
+pub fn folded_clash<'a>(paths: impl IntoIterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
+    let mut seen: HashMap<String, &str> = HashMap::new();
+    let mut last = "";
+    for path in paths {
+        let folded = fold_path(path);
+        for (end, folded_end) in component_ends(path).zip(component_ends(&folded)) {
+            let name = &path[..end];
+            if last.len() > end && last.as_bytes()[end] == b'/' && last.starts_with(name) {
+                continue;
+            }
+            match seen.get(&folded[..folded_end]) {
+                Some(&other) if other != name => return Some((other, name)),
+                Some(_) => {}
+                None => {
+                    seen.insert(folded[..folded_end].to_owned(), name);
+                }
+            }
+        }
+        last = path;
+    }
+    None
+}
+
+/// `path` with every component folded as [`fold`] does.
+pub fn fold_path(path: &str) -> String {
+    if path.is_ascii() {
+        return path.to_ascii_lowercase();
+    }
+    path.split('/').map(fold).collect::<Vec<_>>().join("/")
+}
+
+/// Where each directory on the way to `path`, and `path` itself, ends.
+fn component_ends(path: &str) -> impl Iterator<Item = usize> + '_ {
+    path.match_indices('/').map(|(i, _)| i).chain([path.len()])
 }
 
 /// A walk over the trees of one version. A tree met twice is read once.
@@ -212,6 +263,7 @@ mod tests {
         .collect();
         let root = write_tree(&repo.store, &snapshot).unwrap();
         assert_eq!(flatten(&repo, &root).unwrap(), snapshot);
+        assert_eq!(folded_clash(snapshot.keys().map(String::as_str)), None);
         let files: Vec<(&str, Leaf)> = snapshot.iter().map(|(p, l)| (p.as_str(), *l)).collect();
         assert_eq!(tree_id(&files).unwrap(), root);
         assert_eq!(
@@ -222,6 +274,36 @@ mod tests {
                 .map(|e| e.name.as_str())
                 .collect::<Vec<_>>(),
             ["data", "data-v2", "data.txt", "train.py"]
+        );
+    }
+
+    #[test]
+    fn paths_macos_takes_for_one_clash() {
+        for (a, b) in [
+            ("Config.yaml", "config.yaml"),
+            ("caf\u{e9}.txt", "cafe\u{301}.txt"),
+            ("CAF\u{c9}.txt", "cafe\u{301}.txt"),
+            ("Data/x", "data/y"),
+            ("ck/Step-1", "ck/step-1/model.pt"),
+            ("mode\u{200c}l.pt", "model.pt"),
+            ("\u{17f}eed", "seed"),
+        ] {
+            let clash = folded_clash([a, b]).unwrap_or_else(|| panic!("{a:?} {b:?}"));
+            assert!(
+                a.starts_with(clash.0) && b.starts_with(clash.1),
+                "{clash:?}"
+            );
+        }
+        for (a, b) in [
+            ("a", "b"),
+            ("data/x", "data/y"),
+            ("cafe.txt", "caf\u{e9}.txt"),
+        ] {
+            assert_eq!(folded_clash([a, b]), None, "{a:?} {b:?}");
+        }
+        assert_eq!(
+            folded_clash(["Data/a", "Data/b", "data/c"]),
+            Some(("Data", "data"))
         );
     }
 }

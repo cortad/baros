@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -18,7 +19,8 @@ use crate::repo::{DIR, Repo};
 /// are left out as files too, the pointers that git and `baros worktree add` leave in a working
 /// tree, and so is any directory holding a `.baros` of its own: another repository, or another
 /// working tree of this one. Files a killed baros left half written, which carry its temporary
-/// prefix, are never listed.
+/// prefix, are never listed. A tracked file counts only under its own name: on macOS,
+/// `Model.bin` also opens the file after a rename to `model.bin`.
 pub(super) fn scan(
     repo: &Repo,
     index: &Index,
@@ -70,14 +72,40 @@ pub(super) fn scan(
         .keys()
         .filter(|p| covered(specs, p) && !found.contains_key(*p))
         .collect();
+    let mut names = Names::default();
     for path in hidden {
         if let Ok(meta) = fs::symlink_metadata(repo.root.join(path))
             && meta.is_file()
+            && names.has(&repo.root, path)
         {
             found.insert(path.clone(), meta);
         }
     }
     Ok(found)
+}
+
+/// The names directories list, each directory read once. A disk that ignores case or Unicode
+/// normalization opens a file under any spelling of its name, but lists it under one.
+#[derive(Default)]
+pub(super) struct Names(HashMap<PathBuf, HashSet<OsString>>);
+
+impl Names {
+    /// Whether every component of `path` is listed under exactly that name.
+    pub(super) fn has(&mut self, root: &Path, path: &str) -> bool {
+        let mut dir = root.to_path_buf();
+        for part in path.split('/') {
+            let listed = self.0.entry(dir.clone()).or_insert_with(|| {
+                fs::read_dir(&dir)
+                    .map(|entries| entries.flatten().map(|e| e.file_name()).collect())
+                    .unwrap_or_default()
+            });
+            if !listed.contains(OsStr::new(part)) {
+                return false;
+            }
+            dir.push(part);
+        }
+        true
+    }
 }
 
 /// How many tracked files make a working tree worth walking on every core. Below it the threads
