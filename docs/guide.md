@@ -150,6 +150,8 @@ See [Deltas](#deltas), [What gets shared](#what-gets-shared) and the
 | Fetch new runs | `baros fetch` |
 | Bring in a remote branch | `baros pull origin main` |
 | Clone a repository | `baros clone /shared/experiments` |
+| Publish a branch to the Hugging Face Hub | `baros export main hf://org/model` |
+| Publish a run's model directory | `baros export <run> hf://org/model --path out/final` |
 
 `baros --help` lists all commands. Append `--help` to a command for
 its options and arguments.
@@ -1045,6 +1047,51 @@ Or, when pulling a remote branch:
 ```sh
 baros pull origin main --prefer theirs
 ```
+
+### Hugging Face Hub
+
+`baros export` uploads files to a model repository on the Hugging Face
+Hub as one commit there, so the model page, `from_pretrained` and
+`huggingface-cli download` see them like any other upload. The Hub is
+not a remote: it receives files, not history or runs, and baros cannot
+fetch or clone from it.
+
+```sh
+export HF_TOKEN=hf_...
+baros export main hf://your-org/gpt-small
+baros export <run> hf://your-org/gpt-small --path out/final
+```
+
+- A branch, tag or revision sends every file it holds. A run sends only
+  the files its outputs added or changed, not the code it ran on.
+- `--path <dir>` sends only the files under that directory and places
+  them at the top of the repository, where `from_pretrained` looks for
+  `config.json`.
+- `--revision <branch>` commits to a Hub branch other than `main`. The
+  repository and the branch must already exist.
+- The Hub commit's title is the first line of the baros commit's
+  message. Its description names the baros commit, and the run when
+  you export one.
+- Large files go as LFS objects named by their SHA-256, so an export
+  sends only the objects the Hub lacks, and one that stopped can be run
+  again. Small text files go inline in the commit, at most 256 MiB of
+  them per export.
+- Files already on the Hub that the export does not name stay there.
+  Files the repository's `.gitignore` leaves out are named in a warning.
+- A file that is one of a run's uncommitted edits stops the export, as
+  it stops a push. Add `--with-edits <run>` to publish them. See
+  [Uncommitted edits](#uncommitted-edits).
+- Content a clone fetched without is first downloaded from its remotes.
+
+The token needs write access to the repository. baros sends it only to
+the Hub's own address, never to the storage the Hub hands uploads to,
+and never prints it, even when an answer from the Hub quotes it.
+`HF_ENDPOINT` points baros at another Hub address. It must use
+`https`, or plain `http` to this machine only, and baros does not
+follow redirects.
+
+The export is tested against a local stand-in for the Hub's upload
+interface, not yet against huggingface.co.
 
 ## What gets shared
 

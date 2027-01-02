@@ -230,6 +230,30 @@ pub enum Command {
         #[arg(long, value_enum)]
         prefer: Option<Side>,
     },
+    /// Upload a version's files, or the outputs a run kept, to a Hugging Face Hub model
+    /// repository as one commit there
+    ///
+    /// The access token comes from HF_TOKEN and goes only to the Hub, HF_ENDPOINT or
+    /// https://huggingface.co; the repository and the branch must exist. Large files travel as
+    /// LFS objects, and those the Hub has already are not sent again. A file that is a run's
+    /// uncommitted edit stops the export, as it stops a push, unless the run is named with
+    /// --with-edits. Files on the Hub that the export does not name are left as they are.
+    Export {
+        /// A branch, tag or revision for all its files, or a run id for the files its outputs
+        /// add to or change in what it ran on
+        rev: String,
+        /// The model repository, as hf://namespace/name
+        to: String,
+        /// Only the files under this directory, placed at the top of the Hub repository
+        #[arg(long, value_name = "dir")]
+        path: Option<String>,
+        /// The Hub branch to commit to
+        #[arg(long, default_value = "main")]
+        revision: String,
+        /// Also send <run>'s uncommitted edits; repeat it for several runs
+        #[arg(long, value_name = "run")]
+        with_edits: Vec<String>,
+    },
     /// Make a new repository from a remote and check out its main branch, or its first branch
     /// when it has no main
     Clone {

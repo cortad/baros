@@ -20,7 +20,7 @@ use crate::repo::{Head, Repo};
 use crate::snapshot::Snapshot;
 
 /// The runs `names` gives, each checked to be a run here.
-pub(super) fn shared_runs(repo: &Repo, names: &[String]) -> Result<HashSet<String>> {
+pub fn shared_runs(repo: &Repo, names: &[String]) -> Result<HashSet<String>> {
     for name in names {
         check_run_id(name)?;
         if repo.read_ref(&format!("refs/runs/{name}"))?.is_none() {

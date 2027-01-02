@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 
 use crate::cli::Command;
+use crate::hub::Export;
 use crate::merge::Merged;
 use crate::repo::Repo;
 use crate::worktree::Local;
@@ -98,6 +99,22 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             branch,
             prefer,
         } => remotes::pull(&open()?, remote.as_deref(), branch.as_deref(), prefer)?,
+        Command::Export {
+            rev,
+            to,
+            path,
+            revision,
+            with_edits,
+        } => remotes::export(
+            &open()?,
+            &Export {
+                rev: &rev,
+                to: &to,
+                dir: path.as_deref(),
+                revision: &revision,
+                with_edits: &with_edits,
+            },
+        )?,
         Command::Clone { url, path } => remotes::clone(&cwd, &url, path.as_deref())?,
     }
     Ok(ExitCode::SUCCESS)

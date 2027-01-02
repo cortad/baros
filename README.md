@@ -160,17 +160,19 @@ Saving a new version of a 1 GiB model after a small edit.
 | **PyTorch DDP or Slurm** | Wrap the launcher in `baros run`. Record the job as one experiment and push to shared storage. |
 | **Rented GPUs** | Before releasing the machine, commit your changes and push, or review them and push with `baros push --with-edits <run>`. Fetch the results on your laptop and check out the model you want. |
 | **Growing datasets** | Commit new examples as they arrive. Versions share the unchanged parts of the data. |
+| **Hugging Face Hub** | Publish a version or a run's outputs to a model repository with `baros export <run> hf://org/model --path checkpoints/final`. The token comes from `HF_TOKEN`. Only what the Hub lacks is sent. |
 | **Agents and parameter sweeps** | Start a working tree per experiment. Rank the runs by any reported metric and merge the one you want. |
 | **CI** | Clone the repository, check out a run and run your evaluation. Give the release a tag. |
 
-[Training examples](docs/guide.md#training-jobs) · [Agents and sweeps](docs/guide.md#agents-and-sweeps) · [CI](docs/guide.md#continuous-integration)
+[Training examples](docs/guide.md#training-jobs) · [Agents and sweeps](docs/guide.md#agents-and-sweeps) · [CI](docs/guide.md#continuous-integration) · [Hugging Face Hub](docs/guide.md#hugging-face-hub)
 
 ## Good to know
 
 - **Training from scratch.** When every weight changes, chunk sharing offers little benefit.
 - **Experiment tracking.** baros records metrics and compares runs in the terminal. There are no metric charts, Python API or built-in W&B and MLflow integrations.
 - **Distributed training.** baros records the command you launch. It has no special knowledge of ranks or sharded checkpoints.
-- **Storage.** Checkout restores a whole version. There are no retention rules, garbage collection or Hugging Face Hub remotes and exports.
+- **Storage.** Checkout restores a whole version. There are no retention rules or garbage collection.
+- **Hugging Face Hub.** baros exports files to the Hub but cannot fetch or clone from it, and the repository must already exist. The export is tested against a local stand-in for the Hub, not yet against huggingface.co.
 - **Notebooks.** baros versions notebook files without a notebook-specific diff.
 - **Platforms.** Linux and macOS. No Windows build.
 
