@@ -2,7 +2,7 @@ use std::fs::{self, Metadata};
 
 use anyhow::{Result, bail};
 
-use super::scan::scan;
+use super::scan::{Remotes, scan};
 use super::{Spec, covered, covers, deltas, store};
 use crate::index::{Entry, Index, Stat, is_exec};
 use crate::output::clean;
@@ -68,12 +68,15 @@ pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
     let _lock = repo.lock()?;
     let mut index = Index::load(repo)?;
     let leaf = |index: &Index, path: &str| index.entries.get(path).map(|e| e.leaf);
+    let mut remotes = Remotes::default();
     let mut removed = 0;
     for (path, was) in &before.entries {
+        // A remote's files leave the index but stay on disk: they were never the project's.
         let gone = covered(specs, path)
             && !found.contains_key(path)
             && leaf(&index, path) == Some(was.leaf)
-            && fs::symlink_metadata(repo.root.join(path)).is_err();
+            && (fs::symlink_metadata(repo.root.join(path)).is_err()
+                || remotes.holding(&repo.root, path).is_some());
         if gone {
             index.entries.remove(path);
             removed += 1;
@@ -112,6 +115,12 @@ pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
 /// Why a path given to `add` matched nothing.
 fn unmatched(repo: &Repo, spec: &str) -> String {
     let shown = clean(spec);
+    if let Some(remote) = Remotes::default().holding(&repo.root, &format!("{spec}/")) {
+        return format!(
+            "{shown} is in the remote at {}, whose files baros does not track",
+            clean(remote)
+        );
+    }
     match fs::symlink_metadata(repo.root.join(spec)) {
         Ok(meta) if meta.file_type().is_symlink() => {
             format!("{shown} is a symbolic link, which baros does not track")
