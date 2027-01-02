@@ -242,3 +242,70 @@ fn runs_rank_by_a_metric() {
     let typo = fails(&r.root, &["runs", "--sort", "lost"]);
     assert!(typo.contains("no run here reported lost"), "{typo}");
 }
+
+fn report(r: &Repo, message: &str, losses: &[&str]) -> String {
+    let script: String = losses
+        .iter()
+        .enumerate()
+        .map(|(step, loss)| format!("baros metric loss {loss} --step {}\n", step * 10))
+        .collect();
+    fs::write(r.root.join("train.sh"), script).unwrap();
+    ok(&r.root, &["run", "-m", message, "--", "sh", "train.sh"]);
+    ok(&r.root, &["runs", "-n", "1"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn metrics_reads_back_every_value_of_a_run() {
+    let r = repo();
+    let id = report(&r, "curve", &["0.9", "0.25", "0.6"]);
+    assert_eq!(
+        ok(&r.root, &["metrics", &id, "loss", "--csv"]),
+        "step,metric,value\n0,loss,0.9\n10,loss,0.25\n20,loss,0.6\n"
+    );
+    let table = ok(&r.root, &["metrics", &id]);
+    assert_eq!(table.lines().count(), 3, "{table}");
+    assert!(table.contains("10  loss  0.25"), "{table}");
+    let missing = fails(&r.root, &["metrics", &id, "acc"]);
+    assert!(
+        missing.contains(&format!("run {id} did not report acc")),
+        "{missing}"
+    );
+
+    let shared = r.root.parent().unwrap().join("shared");
+    ok(&r.root, &["add", "train.sh"]);
+    ok(&r.root, &["commit", "-m", "Script"]);
+    ok(
+        &r.root,
+        &["remote", "add", "origin", shared.to_str().unwrap()],
+    );
+    ok(&r.root, &["push"]);
+    let parent = r.root.parent().unwrap();
+    ok(parent, &["clone", shared.to_str().unwrap(), "copy"]);
+    assert_eq!(
+        ok(&parent.join("copy"), &["metrics", &id, "loss", "--csv"]),
+        "step,metric,value\n0,loss,0.9\n10,loss,0.25\n20,loss,0.6\n"
+    );
+}
+
+#[test]
+fn runs_rank_by_the_best_value_of_a_metric() {
+    let r = repo();
+    report(&r, "dipped", &["0.9", "0.2", "0.8"]);
+    report(&r, "steady", &["0.5", "0.5"]);
+    let first = |args: &[&str]| {
+        let out = ok(&r.root, args);
+        out.lines().next().unwrap().to_owned()
+    };
+    assert!(first(&["runs", "--sort", "loss"]).ends_with("steady"));
+    let best = first(&["runs", "--sort", "loss", "--best"]);
+    assert!(
+        best.ends_with("dipped") && best.contains("best loss 0.2  loss 0.8"),
+        "{best}"
+    );
+    assert!(first(&["runs", "--sort=-loss", "--best"]).contains("best loss 0.9"));
+    assert!(fails(&r.root, &["runs", "--best"]).contains("--sort"));
+}

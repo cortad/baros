@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -5,10 +6,11 @@ use anyhow::{Context, Result, bail};
 
 use crate::compare::{self, all_runs, describe};
 use crate::object::{Outcome, Run, check_metric_name, check_run_id};
-use crate::output::{date, dim, duration, green, metrics, red};
+use crate::output::{date, dim, duration, green, metrics, number, red};
 use crate::remote;
 use crate::repo::Repo;
 use crate::run::{self, Plan};
+use crate::series::{self, Point};
 use crate::worktree;
 
 pub fn run(
@@ -65,11 +67,54 @@ pub fn run(
     })
 }
 
+pub fn metric_series(repo: &Repo, id: &str, name: Option<&str>, csv: bool) -> Result<()> {
+    if let Some(name) = name {
+        check_metric_name(name)?;
+    }
+    let run = repo.run(id)?;
+    let points = series::read(repo, &run)?;
+    let shown: Vec<&Point> = points
+        .iter()
+        .filter(|p| name.is_none_or(|n| p.name == n))
+        .collect();
+    if let Some(name) = name
+        && shown.is_empty()
+    {
+        bail!("run {id} did not report {name}; `baros show {id}` lists its metrics");
+    }
+    if csv {
+        println!("step,metric,value");
+        for p in shown {
+            println!("{},{},{}", p.step, p.name, p.text);
+        }
+        return Ok(());
+    }
+    let step_width = shown
+        .iter()
+        .map(|p| p.step.to_string().len())
+        .max()
+        .unwrap_or(0);
+    let name_width = shown.iter().map(|p| p.name.len()).max().unwrap_or(0);
+    for p in shown {
+        let step = format!("{:>step_width$}", p.step);
+        match name {
+            Some(_) => println!("{}  {}", dim(&step), number(p.value)),
+            None => println!(
+                "{}  {:name_width$}  {}",
+                dim(&step),
+                p.name,
+                number(p.value)
+            ),
+        }
+    }
+    Ok(())
+}
+
 pub fn runs(
     repo: &Repo,
     rev: Option<&str>,
     max: usize,
-    sort: Option<&str>,
+    sort: Option<(&str, bool)>,
     delete: &[String],
 ) -> Result<()> {
     if !delete.is_empty() {
@@ -95,11 +140,18 @@ pub fn runs(
         .iter()
         .filter(|r| on.is_none() || r.version == on || r.output == on)
         .collect();
-    let ranked = sort.map(|spec| rank(&mut runs, spec)).transpose()?;
+    let ranked = sort
+        .map(|(spec, best)| rank(repo, &mut runs, spec, best))
+        .transpose()?;
     for run in runs.into_iter().take(max) {
         let mut shown = run.metrics.clone();
-        if let Some(i) = ranked.and_then(|name| shown.iter().position(|(n, _)| n == name)) {
-            shown[..=i].rotate_right(1);
+        if let Some(ranked) = &ranked {
+            if let Some(i) = shown.iter().position(|(n, _)| n == ranked.name) {
+                shown[..=i].rotate_right(1);
+            }
+            if let Some(best) = ranked.best.as_ref().and_then(|b| b.get(&run.id)) {
+                shown.insert(0, (format!("best {}", ranked.name), *best));
+            }
         }
         let summary = metrics(&shown, 3);
         let outcome = if run.outcome.succeeded() {
@@ -122,24 +174,46 @@ pub fn runs(
     Ok(())
 }
 
+struct Ranking<'a> {
+    name: &'a str,
+    /// Each run's best value, when the ranking is by best values.
+    best: Option<HashMap<String, f64>>,
+}
+
 /// Orders runs by the metric `spec` names: smallest first, or largest first when it starts with
-/// `-`. Runs that did not report it, or reported NaN, follow in the order they had.
-fn rank<'a>(runs: &mut [&Run], spec: &'a str) -> Result<&'a str> {
+/// `-`. A run counts with its last value, or with `best` with its smallest or largest value over
+/// the whole series. Runs that did not report it, or reported only NaN, follow in the order they
+/// had.
+fn rank<'a>(repo: &Repo, runs: &mut [&Run], spec: &'a str, best: bool) -> Result<Ranking<'a>> {
     let (name, largest_first) = match spec.strip_prefix('-') {
         Some(name) => (name, true),
         None => (spec, false),
     };
     check_metric_name(name)?;
-    let value = |run: &Run| run.metric(name).filter(|v| !v.is_nan());
-    if !runs.iter().any(|r| value(r).is_some()) {
+    let mut values = HashMap::new();
+    for run in runs.iter() {
+        let value = if best {
+            series::best(&series::read(repo, run)?, name, largest_first)
+        } else {
+            run.metric(name)
+        };
+        if let Some(value) = value.filter(|v| !v.is_nan()) {
+            values.insert(run.id.clone(), value);
+        }
+    }
+    if values.is_empty() {
         bail!("no run here reported {name}; `baros show <run>` lists the metrics of a run");
     }
+    let value = |run: &Run| values.get(&run.id).copied();
     runs.sort_by(|a, b| match (value(a), value(b)) {
         (Some(x), Some(y)) if largest_first => y.total_cmp(&x),
         (Some(x), Some(y)) => x.total_cmp(&y),
         (x, y) => y.is_some().cmp(&x.is_some()),
     });
-    Ok(name)
+    Ok(Ranking {
+        name,
+        best: best.then_some(values),
+    })
 }
 
 pub fn compare(repo: &Repo, args: &[String]) -> Result<()> {

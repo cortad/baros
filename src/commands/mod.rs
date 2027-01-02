@@ -71,18 +71,19 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             return experiments::run(&open()?, &cwd, message, &params, &outputs, command);
         }
         Command::Metric { name, value, step } => crate::run::metric(&name, value, step)?,
+        Command::Metrics { run, name, csv } => {
+            experiments::metric_series(&open()?, &run, name.as_deref(), csv)?
+        }
         Command::Runs {
             rev,
             max_count,
             sort,
+            best,
             delete,
-        } => experiments::runs(
-            &open()?,
-            rev.as_deref(),
-            max_count,
-            sort.as_deref(),
-            &delete,
-        )?,
+        } => {
+            let sort = sort.as_deref().map(|spec| (spec, best));
+            experiments::runs(&open()?, rev.as_deref(), max_count, sort, &delete)?
+        }
         Command::Compare { subjects } => experiments::compare(&open()?, &subjects)?,
         Command::Merge { rev, prefer } => branches::merge(&open()?, &rev, prefer)?,
         Command::Worktree { action } => worktrees::worktree(&open()?, &cwd, action)?,

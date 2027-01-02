@@ -148,6 +148,16 @@ pub enum Command {
         #[arg(long)]
         step: Option<u64>,
     },
+    /// Print every value a run reported, step by step, in the order it reported them
+    Metrics {
+        /// The run
+        run: String,
+        /// Only this metric
+        name: Option<String>,
+        /// Comma-separated step,metric,value rows with a header, each value exactly as reported
+        #[arg(long)]
+        csv: bool,
+    },
     /// List runs, newest first, or delete them
     Runs {
         /// Only runs on this version
@@ -159,11 +169,15 @@ pub enum Command {
         /// in --sort=-accuracy; runs that did not report it come last
         #[arg(long, value_name = "metric", allow_hyphen_values = true)]
         sort: Option<String>,
+        /// Rank by each run's best value of the --sort metric over every step it reported,
+        /// the smallest or with a leading - the largest, instead of by its last value
+        #[arg(long, requires = "sort")]
+        best: bool,
         /// Delete these runs from this repository; a copy already pushed stays on the remote,
         /// and the next fetch brings it back. A run with uncommitted edits is kept while a
         /// branch, tag, other run or detached HEAD reaches its outputs, since the run is what
         /// keeps a push from sending them through it
-        #[arg(short, long, value_name = "run", num_args = 1.., conflicts_with_all = ["rev", "sort"])]
+        #[arg(short, long, value_name = "run", num_args = 1.., conflicts_with_all = ["rev", "sort", "best"])]
         delete: Vec<String>,
     },
     /// Compare runs or versions side by side: parameters, metrics and files
