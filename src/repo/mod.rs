@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Once;
@@ -18,6 +19,7 @@ use crate::fs::write_atomic_in;
 use crate::id::Id;
 use crate::lock::Lock;
 use crate::object::{Commit, List, Run, Signature, Tree, check_run_id};
+use crate::output::clean;
 use crate::store::Store;
 
 pub const DIR: &str = ".baros";
@@ -84,9 +86,11 @@ impl Repo {
         loop {
             let marker = root.join(DIR);
             if marker.join("HEAD").is_file() {
+                check_owner(root, &marker)?;
                 return Ok(Repo::at(root.to_owned()));
             }
             if marker.is_file() {
+                check_owner(root, &marker)?;
                 return worktrees::open(root, &marker);
             }
             root = match root.parent() {
@@ -223,6 +227,37 @@ impl Repo {
             time: now_ms() / 1000,
         })
     }
+}
+
+/// Names working trees, separated by colons, that may be used although another user owns them.
+pub const SAFE_ENV: &str = "BAROS_SAFE_DIRECTORIES";
+
+/// Refuses a repository another user owns, unless [`SAFE_ENV`] names its working tree. On a
+/// shared volume anyone can create `/scratch/.baros`, and discovery would otherwise store the
+/// files of every directory below it in their repository and push them where they say.
+fn check_owner(root: &Path, marker: &Path) -> Result<()> {
+    let owner = fs::metadata(marker)
+        .with_context(|| format!("cannot read {}", marker.display()))?
+        .uid();
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    if owner == unsafe { libc::geteuid() } || is_trusted(root) {
+        return Ok(());
+    }
+    bail!(
+        "{} belongs to another user (uid {owner}), so baros will not use it; if you trust \
+         that user, add {} to {SAFE_ENV}",
+        clean(&marker.to_string_lossy()),
+        clean(&root.to_string_lossy())
+    );
+}
+
+fn is_trusted(root: &Path) -> bool {
+    std::env::var_os(SAFE_ENV).is_some_and(|list| {
+        std::env::split_paths(&list)
+            .filter(|path| path.is_absolute())
+            .filter_map(|path| fs::canonicalize(path).ok())
+            .any(|path| path == root)
+    })
 }
 
 fn read_head(dir: &Path) -> Result<Head> {
