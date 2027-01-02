@@ -12,12 +12,13 @@ use crate::snapshot::{Leaf, Snapshot, flatten};
 
 const FILE_ROWS: usize = 20;
 
-/// Every run in the repository, newest first.
+/// Every run in the repository, newest first. Each is read from the record its ref named when
+/// listed, so a run another process deletes meanwhile is still shown rather than failing the list.
 pub fn all_runs(repo: &Repo) -> Result<Vec<Run>> {
     let mut runs = repo
         .refs("refs/runs")?
         .into_iter()
-        .map(|(name, _)| repo.run(name.trim_start_matches("refs/runs/")))
+        .map(|(name, id)| repo.run_record(name.trim_start_matches("refs/runs/"), &id))
         .collect::<Result<Vec<_>>>()?;
     runs.sort_by(|a, b| b.started.cmp(&a.started).then_with(|| a.id.cmp(&b.id)));
     Ok(runs)
