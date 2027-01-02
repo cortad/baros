@@ -1174,7 +1174,8 @@ A value is masked when any word ends in `token`, `key`, `secret`,
 `password`, `passwd`, `passphrase`, `credential`, `credentials`, `auth`,
 `authorization`, `sig`, `signature` or `cookie`.
 
-Names ending in the word `pass`, `pwd` or `pat` also qualify.
+Names ending in the word `pass`, `pwd`, `pat`, `pw` or `bearer` also
+qualify.
 
 An exception applies when the last word is `id`, `ids`, `file`, `path`,
 `dir`, `cache`, `heads`, `len`, `length`, `limit`, `size` or `count`.
@@ -1207,6 +1208,11 @@ baros records the whole command given to `sh -c` as `***`.
 baros recognizes well-known token forms, including those beginning
 with `hf_`, `ghp_`, `github_pat_`, `sk-` and `AKIA`, even when the
 argument has no name, once they are as long as real keys.
+
+It also masks JSON Web Tokens (`eyJ...` in three dot-separated parts),
+Telegram bot tokens, and the path of Slack and Discord webhook URLs.
+When a command or its parameters hold an AWS access key id, a
+40-character value in both cases is masked as its secret key.
 
 #### Cookies and passwords
 

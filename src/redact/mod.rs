@@ -2,7 +2,8 @@
 //! remote they are pushed to and never change, so credentials are masked before one is written:
 //! values that names mark as credentials (`--flag value`, `--flag=value`, `NAME=value`,
 //! `Name: value`, the same inside a flag's value or a `sh -c` command line), the user and
-//! password of URLs, cookies given to `-b`, and values shaped like well-known access tokens. A
+//! password of URLs, cookies given to `-b`, values shaped like well-known access tokens or JSON
+//! Web Tokens, webhook URLs, and AWS secret keys given along with their key id. A
 //! secret with neither a name nor a known shape, such as a bare password argument, is kept as
 //! given. The command itself runs with its real arguments.
 
@@ -15,8 +16,8 @@ mod values;
 use names::{is_secret, redact_assignment, shown};
 use shell::{is_one_value, secret_separator, shell_words, sweep, unclosed_quote};
 use values::{
-    is_attached_user, is_user_flag, mask_password, mask_token_shapes, redact_attached_user,
-    redact_userinfo,
+    holds_aws_key_id, is_attached_user, is_user_flag, mask_password, mask_token_shapes,
+    redact_attached_user, redact_userinfo,
 };
 
 /// What a record keeps in place of a credential.
@@ -31,15 +32,19 @@ pub struct Redacted {
 
 pub fn redact(command: &[String], params: Vec<(String, String)>) -> Redacted {
     let mut masked = Vec::new();
+    let aws = command
+        .iter()
+        .chain(params.iter().map(|(_, value)| value))
+        .any(|text| holds_aws_key_id(text));
     let command = redact_command(command, &mut masked, false)
         .iter()
-        .map(|arg| mask_token_shapes(arg, &mut masked))
+        .map(|arg| mask_token_shapes(arg, aws, &mut masked))
         .collect();
     let params = params
         .into_iter()
         .map(|(key, value)| {
             let kept = redact_value(&key, &value, &mut masked);
-            (key, mask_token_shapes(&kept, &mut masked))
+            (key, mask_token_shapes(&kept, aws, &mut masked))
         })
         .collect();
     dedup(&mut masked);
@@ -54,7 +59,8 @@ impl Redacted {
     /// `message` as the record keeps it. A message is prose, where a word such as `token` names
     /// no credential, so only values shaped like access tokens are masked.
     pub fn message(&mut self, message: &str) -> String {
-        let kept = mask_token_shapes(message, &mut self.masked);
+        let aws = holds_aws_key_id(message);
+        let kept = mask_token_shapes(message, aws, &mut self.masked);
         dedup(&mut self.masked);
         kept
     }

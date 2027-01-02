@@ -310,3 +310,71 @@ fn short_credential_words_and_token_shapes() {
     assert_eq!(redacted.params[0].1, "***");
     assert_eq!(redacted.masked, ["a value shaped like an access token"]);
 }
+
+#[test]
+fn ml_side_secrets_found_by_the_red_team() {
+    let jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbmEifQ.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+    let cases = [
+        (
+            "app --pw hunter2hunter2 --lr 1",
+            "app --pw *** --lr 1".to_owned(),
+        ),
+        (
+            &*format!("app --bearer {jwt}"),
+            "app --bearer ***".to_owned(),
+        ),
+        (
+            &*format!("app --header-value {jwt}"),
+            "app --header-value ***".to_owned(),
+        ),
+        (
+            "notify https://hooks.slack.com/services/T0000/B0000/XXXXXXXXXXXXXXXXXXXXXXXX",
+            "notify https://hooks.slack.com/***".to_owned(),
+        ),
+        (
+            "notify --webhook https://discord.com/api/webhooks/123/abcDEFsecret",
+            "notify --webhook https://discord.com/api/webhooks/***".to_owned(),
+        ),
+        (
+            "notify https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw0/sendMessage",
+            "notify https://api.telegram.org/***/sendMessage".to_owned(),
+        ),
+        (
+            "upload --aws-access AKIAIOSFODNN7EXAMPLE --aws-sec wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "upload --aws-access *** --aws-sec ***".to_owned(),
+        ),
+    ];
+    for (given, kept) in cases {
+        assert_eq!(line(given), kept, "{given}");
+    }
+    let params = vec![
+        ("token_id".to_owned(), jwt.to_owned()),
+        ("key_id".to_owned(), "ASIAIOSFODNN7EXAMPLE".to_owned()),
+        (
+            "key_file".to_owned(),
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".to_owned(),
+        ),
+    ];
+    let redacted = redact(&[], params);
+    assert!(redacted.params.iter().all(|(_, value)| value == "***"));
+    let mut redacted = redact(&[], Vec::new());
+    let message = redacted.message("alert https://hooks.slack.com/services/T0/B0/Z1");
+    assert_eq!(message, "alert https://hooks.slack.com/***");
+}
+
+#[test]
+fn shapes_that_only_look_like_secrets_are_kept() {
+    let cases = [
+        "git checkout 3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a",
+        "train --name eyJunk.run --config base.yaml",
+        "train --robot bot12:x --sort 123456:abc",
+        "docs https://slack.com/help https://discord.com/channels/1/2",
+        "train --run ModelFinalWeightsVersionSevenOfNineTrained",
+    ];
+    for given in cases {
+        assert_eq!(line(given), given);
+    }
+    let sha = "3f2a9c1e5b7d4f6a8c0e2b4d6f8a1c3e5b7d9f0a";
+    let given = format!("upload --id AKIAIOSFODNN7EXAMPLE --rev {sha}");
+    assert_eq!(line(&given), format!("upload --id *** --rev {sha}"));
+}

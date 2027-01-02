@@ -30,34 +30,120 @@ const TOKEN_SHAPES: [(&str, usize); 22] = [
     ("r8_", 30),
 ];
 
-/// `text` with every value shaped like one of the [`TOKEN_SHAPES`] masked, wherever it stands.
-pub(super) fn mask_token_shapes(text: &str, masked: &mut Vec<String>) -> String {
-    let in_token = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+/// Webhook URLs whose path after these is the whole credential: anyone who has it can post.
+const WEBHOOKS: [&str; 3] = [
+    "hooks.slack.com/",
+    "discord.com/api/webhooks/",
+    "discordapp.com/api/webhooks/",
+];
+
+const TOKEN: &str = "a value shaped like an access token";
+
+/// `text` with every value shaped like a credential masked, wherever it stands: the
+/// [`TOKEN_SHAPES`], JSON Web Tokens, Telegram bot tokens and the paths of [`WEBHOOKS`]. With
+/// `aws`, set when an AWS access key id travels with `text`, so are AWS secret keys.
+pub(super) fn mask_token_shapes(text: &str, aws: bool, masked: &mut Vec<String>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    'scan: while let Some(c) = rest.chars().next() {
+    while let Some(c) = rest.chars().next() {
         let starts_word = out
             .chars()
             .next_back()
             .is_none_or(|before| !before.is_ascii_alphanumeric() && before != '_');
-        if starts_word {
-            for (prefix, fewest) in TOKEN_SHAPES {
-                let Some(body) = rest.strip_prefix(prefix) else {
-                    continue;
-                };
-                let len = body.find(|c: char| !in_token(c)).unwrap_or(body.len());
-                if len >= fewest {
-                    masked.push("a value shaped like an access token".to_owned());
-                    out.push_str(MASK);
-                    rest = &body[len..];
-                    continue 'scan;
-                }
-            }
+        if starts_word && let Some((kept, end, notice)) = shape_at(rest, aws) {
+            masked.push(notice.to_owned());
+            out.push_str(&rest[..kept]);
+            out.push_str(MASK);
+            rest = &rest[end..];
+            continue;
         }
         out.push(c);
         rest = &rest[c.len_utf8()..];
     }
     out
+}
+
+/// Whether `text` holds an AWS access key id. Its secret key has no shape of its own, only a
+/// length, so it is recognized only next to one.
+pub(super) fn holds_aws_key_id(text: &str) -> bool {
+    ["AKIA", "ASIA"].into_iter().any(|prefix| {
+        text.match_indices(prefix).any(|(at, _)| {
+            let body = &text[at + prefix.len()..];
+            body.find(|c: char| !c.is_ascii_uppercase() && !c.is_ascii_digit())
+                .unwrap_or(body.len())
+                >= 16
+        })
+    })
+}
+
+/// The credential `text` starts with: how much of it to keep, where it ends and what to tell
+/// the user.
+fn shape_at(text: &str, aws: bool) -> Option<(usize, usize, &'static str)> {
+    for (prefix, fewest) in TOKEN_SHAPES {
+        if let Some(body) = text.strip_prefix(prefix)
+            && run(body, in_token) >= fewest
+        {
+            return Some((0, prefix.len() + run(body, in_token), TOKEN));
+        }
+    }
+    for hook in WEBHOOKS {
+        if let Some(path) = text.strip_prefix(hook)
+            && run(path, in_path) > 0
+        {
+            return Some((hook.len(), hook.len() + run(path, in_path), "a webhook URL"));
+        }
+    }
+    let secret = jwt_len(text)
+        .or_else(|| telegram_len(text))
+        .or_else(|| aws.then(|| aws_secret_len(text)).flatten())?;
+    Some((0, secret, TOKEN))
+}
+
+fn in_token(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+fn in_path(c: char) -> bool {
+    in_token(c) || matches!(c, '/' | '.' | '%' | '~')
+}
+
+/// How many characters `text` starts with that `ok` accepts.
+fn run(text: &str, ok: fn(char) -> bool) -> usize {
+    text.find(|c| !ok(c)).unwrap_or(text.len())
+}
+
+/// A JSON Web Token: a header that starts as `{"` does in base64url, a payload and a signature,
+/// joined by dots. An unsigned token ends at its second dot.
+fn jwt_len(text: &str) -> Option<usize> {
+    if !text.starts_with("eyJ") {
+        return None;
+    }
+    let header = run(text, in_token);
+    let payload_at = header + 1;
+    let payload = run(text.get(payload_at..)?, in_token);
+    let signature_at = payload_at + payload + 1;
+    let joined = text[header..].starts_with('.') && text[payload_at + payload..].starts_with('.');
+    (joined && header >= 10 && payload >= 4)
+        .then(|| signature_at + run(&text[signature_at..], in_token))
+}
+
+/// A Telegram bot token, `<bot id>:<35 or more characters>`, alone or after the `bot` its API
+/// URLs put before it.
+fn telegram_len(text: &str) -> Option<usize> {
+    let body = text.strip_prefix("bot").unwrap_or(text);
+    let id = run(body, |c| c.is_ascii_digit());
+    let secret = run(body[id..].strip_prefix(':')?, in_token);
+    ((6..=12).contains(&id) && secret >= 35).then(|| text.len() - body.len() + id + 1 + secret)
+}
+
+/// An AWS secret access key: exactly 40 characters of base64 with both cases, which a hex
+/// digest such as a commit id never has.
+fn aws_secret_len(text: &str) -> Option<usize> {
+    let len = run(text, |c| c.is_ascii_alphanumeric() || c == '/' || c == '+');
+    let word = &text[..len];
+    let mixed = word.contains(|c: char| c.is_ascii_lowercase())
+        && word.contains(|c: char| c.is_ascii_uppercase());
+    (len == 40 && mixed).then_some(len)
 }
 
 /// `-u`, `-U` and long flags whose last word is `user`, such as `--user` and `--proxy-user`.
