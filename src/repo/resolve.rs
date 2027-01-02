@@ -71,7 +71,7 @@ impl Repo {
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
         if !hex {
-            bail!("unknown revision {prefix:?} (see `baros branch`, `baros tag` and `baros log`)");
+            bail!(unknown(prefix));
         }
         let dir = self.store.root().join(&prefix[..2]);
         let mut found = None;
@@ -87,8 +87,12 @@ impl Repo {
                 found = Some(id);
             }
         }
-        found.with_context(|| {
-            format!("unknown revision {prefix:?} (see `baros branch`, `baros tag` and `baros log`)")
-        })
+        found.with_context(|| unknown(prefix))
     }
+}
+
+fn unknown(rev: &str) -> String {
+    format!(
+        "unknown revision or run {rev:?} (see `baros branch`, `baros tag`, `baros log` and `baros runs`)"
+    )
 }
