@@ -63,8 +63,8 @@ chunk once, even across different files.
 
 ![Two versions of a checkpoint share all but one chunk. Only the new chunk is stored.](docs/diagram-versions.png)
 
-In our benchmark, a model and 20 fine-tunes took **1.1 GB** in baros
-and **5.3 GB** in Git LFS. The savings depend on how much of the
+In our benchmark, a model and 20 fine-tunes took **1.1 GiB** in baros
+and **5.3 GiB** in Git LFS. The savings depend on how much of the
 model changes. [See the measurements](#benchmarks).
 
 ### Give every agent a branch
@@ -114,7 +114,7 @@ records. You can compare experiments without downloading the weights.
 
 ## Benchmarks
 
-Saving a new version of a 1 GB model after a small edit.
+Saving a new version of a 1 GiB model after a small edit.
 
 <p align="center">
   <a href="docs/guide.md#benchmarks">
@@ -124,10 +124,9 @@ Saving a new version of a 1 GB model after a small edit.
 
 | | baros | Git LFS | DVC | Git |
 |---|---:|---:|---:|---:|
-| Save a 1 GB model after a small edit | **0.94 s** | 7.7 s | 15.1 s | 27.5 s |
-| Model and 20 fine-tunes on disk | **1.1 GB** | 5.3 GB | 5.3 GB | 5.3 GB |
-| Dataset after 10 appends on disk | **423 MB** | 3.6 GB | 3.6 GB | 3.6 GB |
-| Commit one append | **0.44 s** | 1.07 s | 2.04 s | 8.57 s |
+| Save a 1 GiB model after a small edit | **0.94 s** | 7.7 s | 15.1 s | 27.5 s |
+| Model and 20 fine-tunes on disk | **1.1 GiB** | 5.3 GiB | 5.3 GiB | 5.3 GiB |
+| Dataset after 10 appends on disk | **423 MiB** | 3.6 GiB | 3.6 GiB | 3.6 GiB |
 
 <sub>The small edit changes 4 KiB. The fine-tuning benchmark simulates retraining the last 4 of 24 blocks. The dataset grows by 16 MiB per append. If every weight changes during training, expect to store a full checkpoint each time. <a href="docs/guide.md#benchmarks">Full results, where other tools win, and how to rerun the benchmarks.</a></sub>
 

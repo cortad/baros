@@ -1282,13 +1282,9 @@ files. Each tool works in its own directory.
 
 | | baros | Git LFS | DVC | Git |
 |---|---:|---:|---:|---:|
-| Save a 1 GB model after a small edit | **0.94 s** | 7.7 s | 15.1 s | 27.5 s |
-| Model and 20 fine-tunes on disk | **1.1 GB** | 5.3 GB | 5.3 GB | 5.3 GB |
-| Dataset after 10 appends on disk | **423 MB** | 3.6 GB | 3.6 GB | 3.6 GB |
-| Commit one append | **0.44 s** | 1.07 s | 2.04 s | 8.57 s |
-
-The scripts report sizes in binary units, GiB and MiB. The summary
-uses the shorter GB and MB labels.
+| Save a 1 GiB model after a small edit | **0.94 s** | 7.7 s | 15.1 s | 27.5 s |
+| Model and 20 fine-tunes on disk | **1.1 GiB** | 5.3 GiB | 5.3 GiB | 5.3 GiB |
+| Dataset after 10 appends on disk | **423 MiB** | 3.6 GiB | 3.6 GiB | 3.6 GiB |
 
 Storage includes the original file and every subsequent version.
 
@@ -1311,7 +1307,7 @@ the earlier blocks identical to the base.
 
 | Total storage | baros | Git LFS | DVC | Git |
 |---|---:|---:|---:|---:|
-| Base and 20 fine-tunes | 1.1 GB | 5.3 GB | 5.3 GB | 5.3 GB |
+| Base and 20 fine-tunes | 1.1 GiB | 5.3 GiB | 5.3 GiB | 5.3 GiB |
 
 The benchmark generates the file contents to control exactly which
 blocks change. The training benchmark below also exercises checkpoints
@@ -1324,8 +1320,7 @@ commits the result, repeating this 10 times.
 
 | | baros | Git LFS | DVC | Git |
 |---|---:|---:|---:|---:|
-| Total storage after 10 appends | 423 MB | 3.6 GB | 3.6 GB | 3.6 GB |
-| Median time to commit an append | 0.44 s | 1.07 s | 2.04 s | 8.57 s |
+| Total storage after 10 appends | 423 MiB | 3.6 GiB | 3.6 GiB | 3.6 GiB |
 
 Each new version of the dataset shares most of its chunks with the
 previous one.
