@@ -14,6 +14,9 @@ use crate::id::Id;
 pub enum Outcome {
     Exited(i32),
     Signaled(i32),
+    /// The baros process recording the run was killed before the command ended, so how the
+    /// command ended is not known.
+    Unknown,
 }
 
 impl Outcome {
@@ -78,6 +81,7 @@ impl Run {
         match self.outcome {
             Outcome::Exited(code) => writeln!(out, "exit {code}").unwrap(),
             Outcome::Signaled(signal) => writeln!(out, "signal {signal}").unwrap(),
+            Outcome::Unknown => writeln!(out, "outcome unknown").unwrap(),
         }
         writeln!(
             out,
@@ -122,6 +126,7 @@ impl Run {
                 "ended" => ended = value.parse()?,
                 "exit" => outcome = Some(Outcome::Exited(value.parse()?)),
                 "signal" => outcome = Some(Outcome::Signaled(value.parse()?)),
+                "outcome" if value == "unknown" => outcome = Some(Outcome::Unknown),
                 "command" => {
                     command = serde_json::from_str(value).context("malformed run command")?
                 }
@@ -200,5 +205,13 @@ mod tests {
         assert_eq!(decoded.command, run.command);
         assert_eq!(decoded.outcome, run.outcome);
         assert_eq!(decoded.param("lr"), Some("3e-4"));
+        let lost = Run {
+            outcome: Outcome::Unknown,
+            ..run
+        };
+        assert_eq!(
+            Run::decode(&lost.encode()).unwrap().outcome,
+            Outcome::Unknown
+        );
     }
 }

@@ -40,6 +40,18 @@ impl Lock {
         }
         Ok(Lock { _file: file })
     }
+
+    /// Takes the lock if no process holds it, without waiting.
+    pub fn try_take(path: &Path) -> Result<Option<Lock>> {
+        let file = open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Lock { _file: file })),
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => {
+                Err(e).with_context(|| format!("cannot lock {}", path.display()))
+            }
+        }
+    }
 }
 
 fn open(path: &Path) -> Result<File> {
