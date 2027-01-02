@@ -26,14 +26,14 @@ baros ships as a single executable for Linux and macOS.
 ### Prebuilt binaries
 
 Download the archive for your machine and its `.sha256` file from
-the [v0.2.2 release](https://github.com/cortad/baros/releases/tag/v0.2.2).
+the [v0.3.0 release](https://github.com/cortad/baros/releases/tag/v0.3.0).
 
 | Platform | Archive | Checksum |
 |---|---|---|
-| macOS, Apple silicon | [aarch64](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-aarch64-apple-darwin.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-aarch64-apple-darwin.tar.gz.sha256) |
-| macOS, Intel | [x86_64](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-x86_64-apple-darwin.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-x86_64-apple-darwin.tar.gz.sha256) |
-| Linux, x86_64 | [x86_64](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-x86_64-unknown-linux-gnu.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-x86_64-unknown-linux-gnu.tar.gz.sha256) |
-| Linux, ARM64 | [aarch64](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-aarch64-unknown-linux-gnu.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.2.2/baros-v0.2.2-aarch64-unknown-linux-gnu.tar.gz.sha256) |
+| macOS, Apple silicon | [aarch64](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-aarch64-apple-darwin.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-aarch64-apple-darwin.tar.gz.sha256) |
+| macOS, Intel | [x86_64](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-x86_64-apple-darwin.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-x86_64-apple-darwin.tar.gz.sha256) |
+| Linux, x86_64 | [x86_64](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-x86_64-unknown-linux-gnu.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-x86_64-unknown-linux-gnu.tar.gz.sha256) |
+| Linux, ARM64 | [aarch64](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-aarch64-unknown-linux-gnu.tar.gz) | [SHA-256](https://github.com/cortad/baros/releases/download/v0.3.0/baros-v0.3.0-aarch64-unknown-linux-gnu.tar.gz.sha256) |
 
 Linux binaries require glibc 2.34 or newer.
 
@@ -43,13 +43,13 @@ containing both files.
 For example, on Linux x86_64:
 
 ```sh
-sha256sum -c baros-v0.2.2-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c baros-v0.3.0-x86_64-unknown-linux-gnu.tar.gz.sha256
 ```
 
 On macOS with Apple silicon:
 
 ```sh
-shasum -a 256 -c baros-v0.2.2-aarch64-apple-darwin.tar.gz.sha256
+shasum -a 256 -c baros-v0.3.0-aarch64-apple-darwin.tar.gz.sha256
 ```
 
 Once the check passes, unpack the archive and put the `baros`
@@ -60,7 +60,7 @@ executable somewhere on your `PATH`.
 You'll need Rust 1.89 or newer.
 
 ```sh
-cargo install --locked --git https://github.com/cortad/baros --tag v0.2.2
+cargo install --locked --git https://github.com/cortad/baros --tag v0.3.0
 ```
 
 To install the latest unreleased code from `main`:
@@ -1041,7 +1041,8 @@ it with other runs and versions. For a large edited file, `compare`
 shows its size and where the edits stayed.
 
 Checking out or merging the run requires the edits. So does a diff
-of an edited file of 256 KiB or more.
+of an edited file stored in more than one chunk, as a file over
+256 KiB can be and one over 4 MiB always is.
 
 When those edits are missing, the error names the run, the files,
 the machine they stayed on and who can send them.

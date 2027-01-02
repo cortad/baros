@@ -28,11 +28,11 @@
 
 ## Quickstart
 
-[Download baros for Linux or macOS](https://github.com/cortad/baros/releases/tag/v0.2.2),
+[Download baros for Linux or macOS](https://github.com/cortad/baros/releases/tag/v0.3.0),
 or install it with Cargo.
 
 ```sh
-cargo install --locked --git https://github.com/cortad/baros --tag v0.2.2
+cargo install --locked --git https://github.com/cortad/baros --tag v0.3.0
 ```
 
 In an existing training project:
@@ -90,7 +90,7 @@ trains a small classifier at four learning rates and merges the run
 with the lowest loss. It runs in CI.
 
 ```sh
-git clone --depth 1 --branch v0.2.2 https://github.com/cortad/baros.git
+git clone --depth 1 --branch v0.3.0 https://github.com/cortad/baros.git
 cd baros
 sh examples/agents/run.sh
 ```
