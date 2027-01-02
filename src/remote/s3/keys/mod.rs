@@ -17,7 +17,7 @@ use ureq::http::Response;
 use ureq::{Agent, Body};
 
 use super::config::{Aws, check_profile, env, profile_value};
-use super::tags;
+use super::refused;
 use crate::repo::now_ms;
 
 /// Temporary keys are fetched again this long before they expire, or halfway through their
@@ -215,10 +215,7 @@ fn body(reply: Result<Response<Body>, ureq::Error>, from: &str) -> Result<String
         .read_to_string()
         .with_context(|| format!("cannot read the reply from {from}"))?;
     if !status.is_success() {
-        let code = tags(&text, "Code").next().unwrap_or_default();
-        let message = tags(&text, "Message").next().unwrap_or_default();
-        let detail = format!("{status} {code} {message}");
-        bail!("{from} answered {}", detail.trim_end());
+        bail!("{from} answered {}", refused(status, &text));
     }
     Ok(text)
 }
