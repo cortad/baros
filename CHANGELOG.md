@@ -6,7 +6,7 @@ Notable changes to baros, newest first. Versions follow [Semantic Versioning](ht
 
 ### Upgrading
 
-- This release changes the repository format. Once 0.3.0 has stored a chunk as a delta, baros 0.2.x reports that chunk as missing, and `baros fetch` cannot bring back a version that was never pushed. To go back to 0.2.x, push from 0.3.0 first: a remote receives every chunk whole.
+- This release changes the repository format. Once 0.3.0 has stored a chunk as a delta, baros 0.2.x reports that chunk as missing, and a checkout cannot bring back a version that was never pushed. To go back to 0.2.x, first push every branch you want to keep from 0.3.0: a remote receives every chunk whole. A push does not send runs' uncommitted edits, so 0.2.x cannot read those 0.3.0 stored as deltas. Keep 0.3.0 in a repository whose runs' edits you still need; sending them with `--with-edits` publishes them.
 - Remotes keep the 0.2.x format. 0.3.0 decodes every delta before it uploads it and stores whole what it fetches, so clones on 0.2.2 and 0.3.0 can share a remote.
 - To keep a repository readable by 0.2.x, run `baros config core.deltas false` in it before 0.3.0 stores anything there. It stops new deltas and leaves the ones already stored as they are.
 - From 0.2.1 or earlier, the 0.2.2 notes below apply as well.
