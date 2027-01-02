@@ -69,6 +69,9 @@ pub fn status(repo: &Repo, short: bool) -> Result<()> {
         for path in &status.untracked {
             println!("?? {}", clean(path));
         }
+        for path in &status.unreadable {
+            eprintln!("cannot read {}: permission denied", clean(path));
+        }
         return Ok(());
     }
 
@@ -91,6 +94,12 @@ pub fn status(repo: &Repo, short: bool) -> Result<()> {
     if !status.untracked.is_empty() {
         println!("\nUntracked files:");
         for path in &status.untracked {
+            println!("\t{}", red(&clean(path)));
+        }
+    }
+    if !status.unreadable.is_empty() {
+        println!("\nChanged files you may not read, so baros cannot tell what changed:");
+        for path in &status.unreadable {
             println!("\t{}", red(&clean(path)));
         }
     }

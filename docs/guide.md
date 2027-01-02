@@ -1323,6 +1323,11 @@ and inode.
 This lets `status` and `add` skip reading the contents of unchanged
 files.
 
+If a tracked file changed on disk and you may not read it, `status`
+lists it apart, since it cannot tell what changed, and `switch` and
+`checkout` refuse as they do for uncommitted changes. `--force`
+restores it.
+
 ### Remote updates
 
 Directory remotes use a lock when updating branches. Object stores
