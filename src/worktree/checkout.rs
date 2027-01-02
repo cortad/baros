@@ -6,11 +6,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 
+use super::beneath::Dir;
 use super::hash;
 use super::scan::refuse_links;
 use super::status::{Status, status};
 use crate::chunk;
-use crate::fs::temp_file;
 use crate::index::{Entry, Index, Stat, is_exec};
 use crate::object::{FileRef, Kind};
 use crate::output::clean;
@@ -112,24 +112,25 @@ pub fn checkout(
         unchanged(path)?;
     }
 
+    let root = Dir::open(&repo.root).context("cannot open the working tree")?;
     for path in removals {
-        let full = repo.root.join(path);
-        match fs::remove_file(&full) {
+        match root.remove(path, false) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 return Err(e).with_context(|| format!("cannot remove {path}"));
             }
-            _ => prune_empty_dirs(&repo.root, &full),
+            _ => prune_empty_dirs(&root, path),
         }
     }
     for path in &way.replaced {
-        fs::remove_file(repo.root.join(path)).with_context(|| format!("cannot remove {path}"))?;
+        root.remove(path, false)
+            .with_context(|| format!("cannot remove {path}"))?;
     }
     for dir in &way.emptied {
         remove_empty_tree(&repo.root.join(dir)).with_context(|| format!("cannot remove {dir}"))?;
     }
     let write = |&(path, leaf): &(&String, &Leaf), workers| {
         unchanged(path)?;
-        write_file(repo, &leaf.content, leaf.exec, path, workers)
+        write_file(repo, &root, &leaf.content, leaf.exec, path, workers)
             .with_context(|| format!("cannot write {path}"))
     };
     // Files go on every core at once, and the cores left over go to the chunks of chunked files:
@@ -313,22 +314,19 @@ fn remove_empty_tree(dir: &Path) -> io::Result<()> {
 }
 
 /// Writes one file of the working tree from the store, the chunks of a chunked one on up to
-/// `workers` threads.
-pub fn write_file(
+/// `workers` threads. The file is made and renamed through the descriptors of its directories,
+/// so a directory swapped for a link after the check fails the write instead of following it.
+fn write_file(
     repo: &Repo,
+    root: &Dir,
     content: &FileRef,
     exec: bool,
     path: &str,
     workers: usize,
 ) -> Result<Stat> {
     refuse_links(&repo.root, path)?;
-    let dest = repo.root.join(path);
-    let dir = dest
-        .parent()
-        .context("a file has a parent directory")?
-        .to_path_buf();
-    fs::create_dir_all(&dir)?;
-    let (mut file, tmp) = temp_file(&dir)?;
+    let (dir, name) = root.parent_of(path, true)?;
+    let (mut file, tmp) = dir.temp_file()?;
     let written = (|| -> Result<()> {
         match content.kind {
             Kind::Blob => {
@@ -350,14 +348,14 @@ pub fn write_file(
             let mode = file.metadata()?.permissions().mode();
             file.set_permissions(Permissions::from_mode(mode | (mode & 0o444) >> 2))?;
         }
-        fs::rename(&tmp, &dest)?;
+        dir.rename(&tmp, name)?;
         Ok(())
     })();
     if written.is_err() {
-        let _ = fs::remove_file(&tmp);
+        let _ = dir.remove(&tmp, false);
     }
     written?;
-    Ok(Stat::of(&fs::metadata(&dest)?))
+    Ok(Stat::of(&file.metadata()?))
 }
 
 /// Writes the chunks of a chunked file at their offsets on up to `workers` threads, each chunk
@@ -398,18 +396,21 @@ fn write_chunks(repo: &Repo, content: &FileRef, file: &File, workers: usize) -> 
     .collect()
 }
 
-fn prune_empty_dirs(root: &Path, removed: &Path) {
-    let mut dir = removed.parent();
-    while let Some(d) = dir.filter(|d| *d != root) {
-        if fs::remove_dir(d).is_err() {
+fn prune_empty_dirs(root: &Dir, removed: &str) {
+    let mut path = removed;
+    while let Some((dir, _)) = path.rsplit_once('/') {
+        if root.remove(dir, true).is_err() {
             break;
         }
-        dir = d.parent();
+        path = dir;
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::{CStr, CString};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
     #[test]
@@ -429,7 +430,8 @@ mod tests {
             chunk::digest(&bytes[..], |id, chunk| repo.store.insert(id, chunk)).unwrap();
         assert_eq!(content.kind, Kind::List);
         content.size += 1;
-        let refused = write_file(&repo, &content, false, "model.bin", 2).unwrap_err();
+        let root = Dir::open(dir.path()).unwrap();
+        let refused = write_file(&repo, &root, &content, false, "model.bin", 2).unwrap_err();
         assert!(
             format!("{refused:#}").contains("bytes of chunks for a file of"),
             "{refused:#}"
@@ -447,12 +449,89 @@ mod tests {
             id: repo.store.write(&[0; 1000]).unwrap(),
             size: 7,
         };
-        let refused = write_file(&repo, &content, false, "weights.bin", 1).unwrap_err();
+        let root = Dir::open(dir.path()).unwrap();
+        let refused = write_file(&repo, &root, &content, false, "weights.bin", 1).unwrap_err();
         assert!(
             format!("{refused:#}").contains("holds 1000 bytes for a file of 7"),
             "{refused:#}"
         );
         assert!(!dir.path().join("weights.bin").exists());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Swaps two entries of a directory with one rename each time, so that `d` is at every
+    /// moment either the directory or the link, never missing.
+    fn exchange(a: &CStr, b: &CStr) {
+        // SAFETY: both names are valid C strings.
+        #[cfg(target_os = "macos")]
+        unsafe {
+            libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP);
+        }
+        // SAFETY: both names are valid C strings.
+        #[cfg(target_os = "linux")]
+        unsafe {
+            libc::renameat2(
+                libc::AT_FDCWD,
+                a.as_ptr(),
+                libc::AT_FDCWD,
+                b.as_ptr(),
+                libc::RENAME_EXCHANGE,
+            );
+        }
+    }
+
+    /// Another local user swapping a directory of the working tree for a link to their own
+    /// directory while a checkout writes into it, as fast as the kernel allows.
+    #[test]
+    fn a_directory_swapped_for_a_link_mid_checkout_sends_nothing_outside() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tree, outside) = (dir.path().join("tree"), dir.path().join("outside"));
+        fs::create_dir_all(tree.join("d")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, tree.join("l")).unwrap();
+        let repo = Repo::init(&tree).unwrap();
+        let root = Dir::open(&tree).unwrap();
+        let content = FileRef {
+            kind: Kind::Blob,
+            id: repo.store.write(b"x\n").unwrap(),
+            size: 2,
+        };
+
+        let stop = AtomicBool::new(false);
+        let (d, l) = (c_path(&tree.join("d")), c_path(&tree.join("l")));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                while !stop.load(Ordering::Relaxed) {
+                    exchange(&d, &l);
+                }
+            });
+            for i in 0..3000 {
+                let _ = write_file(&repo, &root, &content, false, &format!("d/f{i}"), 1);
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        let escaped: Vec<_> = fs::read_dir(&outside)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(escaped.is_empty(), "written outside the tree: {escaped:?}");
+    }
+
+    #[test]
+    fn nothing_is_removed_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tree, outside) = (dir.path().join("tree"), dir.path().join("outside"));
+        fs::create_dir_all(&tree).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), "mine\n").unwrap();
+        std::os::unix::fs::symlink(&outside, tree.join("d")).unwrap();
+        let root = Dir::open(&tree).unwrap();
+        assert!(root.remove("d/keep.txt", false).is_err());
+        prune_empty_dirs(&root, "d/keep.txt");
+        assert!(outside.join("keep.txt").exists());
+    }
+
+    fn c_path(path: &Path) -> CString {
+        CString::new(path.as_os_str().as_encoded_bytes()).unwrap()
     }
 }
