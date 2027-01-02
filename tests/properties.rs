@@ -53,6 +53,16 @@ fn file_ref() -> impl Strategy<Value = FileRef> {
     })
 }
 
+/// What `check_text` refuses in any text: control characters and direction controls.
+const REFUSED: &str = "\\p{Cc}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}";
+/// What it refuses in a single line: those and the invisible characters.
+const LINE_REFUSED: &str =
+    "\\p{Cc}\\x{202A}-\\x{202E}\\x{2066}-\\x{2069}\\x{200B}\\x{2060}\\x{FEFF}";
+
+fn text(pattern: &str) -> impl Strategy<Value = String> {
+    proptest::string::string_regex(pattern).unwrap()
+}
+
 fn name() -> impl Strategy<Value = String> {
     "\\PC{1,16}".prop_filter("a name a working tree can hold", |n| check_name(n).is_ok())
 }
@@ -167,10 +177,10 @@ proptest! {
     fn commits_decode_to_what_was_encoded(
         tree: [u8; 32],
         parents in vec(any::<[u8; 32]>(), 0..3),
-        name in "[^<>\\p{Cc}]{1,24}",
-        email in "[^<>\\p{Cc}]{0,24}",
+        name in text(&format!("[^<>{LINE_REFUSED}]{{1,24}}")),
+        email in text(&format!("[^<>{LINE_REFUSED}]{{0,24}}")),
         time: i64,
-        message in "[^\\p{Cc}]{0,40}(\n[^\\p{Cc}]{0,40}){0,3}",
+        message in text(&format!("[^{REFUSED}]{{0,40}}(\n[^{REFUSED}]{{0,40}}){{0,3}}")),
     ) {
         let commit = Commit {
             tree: Id::of(&tree),

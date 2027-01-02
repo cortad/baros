@@ -12,7 +12,9 @@ use crate::id::Id;
 mod check;
 mod run;
 
-pub use check::{check_metric_name, check_name, check_run_id, check_text};
+pub use check::{
+    check_metric_name, check_name, check_run_id, check_text, is_bidi_control, is_invisible,
+};
 pub use run::{Outcome, Run};
 
 /// The largest object baros writes, with room to spare: chunks stop at 4 MiB and a chunk list

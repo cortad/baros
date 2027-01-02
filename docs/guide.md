@@ -1335,6 +1335,15 @@ It rejects control characters in names, author fields, host names,
 parameters and messages. This prevents another writer from embedding
 terminal control sequences in command output.
 
+It also rejects the Unicode characters that change the direction of
+the text after them, U+202A to U+202E and U+2066 to U+2069. Names,
+author fields, host names and parameters can't hold the zero-width
+space, word joiner or byte order mark either, so that `Ana` and
+`Ana` followed by an invisible character can't pass for one author.
+Messages can hold them, since text pasted from a web page often does.
+baros applies the same rules to what you commit and run, and shows
+these characters as `�` in file names it prints.
+
 ### Storage limits
 
 baros shares chunks when their contents are identical. If a training

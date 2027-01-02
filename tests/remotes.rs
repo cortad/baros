@@ -1,7 +1,7 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::*;
 
@@ -226,6 +226,71 @@ fn a_hostile_remote_cannot_write_outside_the_tree() {
             "ref: refs/heads/main\n"
         );
     }
+}
+
+/// A remote whose one commit holds `name`, by `author`, with `message`.
+fn remote_with(shared: &Path, name: &str, author: &str, message: &str) {
+    let store = |bytes: &[u8]| {
+        let id = blake3::hash(bytes).to_hex().to_string();
+        let path = shared.join("objects").join(&id[..2]).join(&id[2..]);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+        id
+    };
+    let chunk = store(b"#!/bin/sh\n");
+    let tree = store(format!("tree\n- blob {chunk} 10 {name}\n").as_bytes());
+    let commit = format!("commit\ntree {tree}\nauthor {author} <a@b> 0\n\n{message}\n");
+    fs::create_dir_all(shared.join("refs/heads")).unwrap();
+    fs::write(
+        shared.join("refs/heads/main"),
+        format!("{}\n", store(commit.as_bytes())),
+    )
+    .unwrap();
+    fs::write(shared.join("baros"), "baros remote 1\n").unwrap();
+}
+
+#[test]
+fn a_remote_cannot_reorder_or_hide_text() {
+    for (name, author, message, refusal) in [
+        ("invoice\u{202e}txt.exe", "Ana", "x", "unsafe path"),
+        ("a.sh", "Ana\u{202e}\u{200b} (verified)", "x", "invisible"),
+        ("a.sh", "Ana\u{200b}", "x", "invisible"),
+        ("a.sh", "Ana", "Fix tokenizer\u{2067}", "invisible"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = dir.path().join("shared");
+        remote_with(&shared, name, author, message);
+        let said = fails(dir.path(), &["clone", &shared.display().to_string(), "c"]);
+        assert!(
+            said.contains(refusal),
+            "{name:?} {author:?} {message:?}: {said}"
+        );
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    remote_with(&shared, "a.sh", "Ana", "Pasted\u{200b} from a web page");
+    ok(dir.path(), &["clone", &shared.display().to_string(), "c"]);
+}
+
+#[test]
+fn text_that_reorders_or_hides_is_refused_here_and_shown_escaped() {
+    let repo = repo();
+    fs::write(repo.root.join("a.txt"), "a\n").unwrap();
+    ok(&repo.root, &["add", "."]);
+    assert!(fails(&repo.root, &["commit", "-m", "Fix\u{202e}"]).contains("invisible"));
+    let spoofed = command(&repo.root, &["commit", "-m", "x"])
+        .env("BAROS_AUTHOR_NAME", "Ana\u{200b}")
+        .output()
+        .unwrap();
+    assert!(!spoofed.status.success());
+    assert!(String::from_utf8_lossy(&spoofed.stderr).contains("invisible"));
+
+    fs::write(repo.root.join("invoice\u{202e}txt.exe"), "x\n").unwrap();
+    let status = ok(&repo.root, &["status"]);
+    assert!(status.contains("invoice\u{fffd}txt.exe"), "{status}");
+    assert!(!status.contains('\u{202e}'), "{status}");
+    assert!(fails(&repo.root, &["add", "."]).contains("unsafe path"));
 }
 
 #[test]
