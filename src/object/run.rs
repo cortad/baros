@@ -9,6 +9,7 @@ use super::{
     parse_id, split_message,
 };
 use crate::id::Id;
+use crate::repo::check_ref_name;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Outcome {
@@ -29,6 +30,9 @@ pub struct Run {
     pub id: String,
     /// The commit that was checked out when the run started.
     pub version: Option<Id>,
+    /// The branch that was checked out when the run started; none when HEAD was detached, or
+    /// for a run recorded before runs kept their branch.
+    pub branch: Option<String>,
     /// The tracked files exactly as they were when the run started, edits included.
     pub snapshot: Id,
     /// A commit of the files the run was asked to keep.
@@ -68,6 +72,9 @@ impl Run {
         if let Some(version) = self.version {
             writeln!(out, "version {version}").unwrap();
         }
+        if let Some(branch) = &self.branch {
+            writeln!(out, "branch {branch}").unwrap();
+        }
         writeln!(out, "snapshot {}", self.snapshot).unwrap();
         if let Some(output) = self.output {
             writeln!(out, "output {output}").unwrap();
@@ -101,7 +108,7 @@ impl Run {
     pub fn decode(bytes: &[u8]) -> Result<Run> {
         let (headers, message) = split_message(bytes, "run")?;
         let (mut id, mut snapshot, mut author, mut outcome) = (None, None, None, None);
-        let (mut version, mut output, mut series) = (None, None, None);
+        let (mut version, mut branch, mut output, mut series) = (None, None, None, None);
         let (mut host, mut started, mut ended, mut command) = (String::new(), 0, 0, Vec::new());
         let (mut params, mut metrics) = (Vec::new(), Vec::new());
         for (key, value) in headers {
@@ -111,6 +118,10 @@ impl Run {
                     id = Some(value.to_owned());
                 }
                 "version" => version = Some(parse_id(value)?),
+                "branch" => {
+                    check_ref_name(value)?;
+                    branch = Some(value.to_owned());
+                }
                 "snapshot" => snapshot = Some(parse_id(value)?),
                 "output" => output = Some(parse_id(value)?),
                 "author" => author = Some(Signature::decode(value)?),
@@ -144,6 +155,7 @@ impl Run {
         let run = Run {
             id: id.context("run has no id")?,
             version,
+            branch,
             snapshot: snapshot.context("run has no snapshot")?,
             output,
             author: author.context("run has no author")?,
@@ -172,6 +184,7 @@ mod tests {
         let run = Run {
             id: "k3x9p2mq".into(),
             version: Some(Id::of(b"v")),
+            branch: Some("ana/lr-sweep".into()),
             snapshot: Id::of(b"s"),
             output: None,
             author: signature(),
@@ -200,5 +213,9 @@ mod tests {
         assert_eq!(decoded.command, run.command);
         assert_eq!(decoded.outcome, run.outcome);
         assert_eq!(decoded.param("lr"), Some("3e-4"));
+        assert_eq!(decoded.branch.as_deref(), Some("ana/lr-sweep"));
+        let mut bad = run.clone();
+        bad.branch = Some("../x".into());
+        assert!(Run::decode(&bad.encode()).is_err());
     }
 }

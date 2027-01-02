@@ -145,6 +145,9 @@ pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
         if let Some(version) = run.version {
             println!("Version: {}", version.short());
         }
+        if let Some(branch) = &run.branch {
+            println!("Branch:  {branch}");
+        }
         if let Some(output) = run.output {
             println!("Outputs: {}", output.short());
         }

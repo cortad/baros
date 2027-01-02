@@ -13,7 +13,7 @@ use crate::id::Id;
 use crate::object::{FileRef, Outcome, Run, check_metric_name, check_text};
 use crate::output::count;
 use crate::redact;
-use crate::repo::{Repo, now_ms};
+use crate::repo::{Head, Repo, now_ms};
 use crate::snapshot::{flatten, write_tree};
 use crate::worktree::{self, Spec};
 
@@ -42,6 +42,10 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     }
     let author = repo.signature()?;
     let version = repo.head_commit()?;
+    let branch = match repo.head()? {
+        Head::Branch(name) => Some(name),
+        Head::Detached(_) => None,
+    };
     let snapshot = write_tree(&repo.store, &worktree::current(repo)?)?;
     let id = new_id()?;
     let scratch = repo.common.join("runs").join(&id);
@@ -96,6 +100,7 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     let run = Run {
         id,
         version,
+        branch,
         snapshot,
         output,
         author,

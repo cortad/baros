@@ -326,6 +326,7 @@ its own command-line arguments or configuration.
 ### What a run records
 
 - The starting commit and a snapshot of all tracked files, including uncommitted changes.
+- The branch checked out, unless `HEAD` was detached.
 - The command line, message, parameters and metrics.
 - The author's name and email address, and the host name.
 - The start and end times, and the exit code or signal.
@@ -378,8 +379,11 @@ a warning.
 `baros runs` lists the latest 20 runs in reverse chronological order,
 with their outcomes, durations and a few metrics.
 
-Use `-n` to change the count. Pass a revision to limit the listing
-to runs on that revision.
+Use `-n` to change the count. Pass a branch to list only the runs
+started on it, even when other branches point at the same commit, as
+in a sweep. Pass any other revision to list the runs that started
+from or produced that version. Runs recorded by earlier versions of
+baros kept no branch, so a branch lists those by its commit.
 
 ```sh
 baros runs

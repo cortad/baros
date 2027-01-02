@@ -150,7 +150,8 @@ pub enum Command {
     },
     /// List runs, newest first, or delete them
     Runs {
-        /// Only runs on this version
+        /// Only the runs started on this branch, or for any other revision the runs that
+        /// started from or produced that version
         rev: Option<String>,
         /// Show at most this many runs
         #[arg(short = 'n', long, value_name = "count", default_value_t = 20)]

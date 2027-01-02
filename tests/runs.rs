@@ -130,6 +130,41 @@ fn checking_out_a_run_gives_back_the_files_it_ran_on() {
 }
 
 #[test]
+fn runs_of_a_branch_leave_out_other_branches_on_the_same_commit() {
+    let r = repo();
+    fs::write(r.root.join("train.py"), "lr = 1\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    let head = ok(&r.root, &["log", "--oneline"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    let parent = r.root.parent().unwrap();
+    for lr in ["lr1", "lr2"] {
+        ok(&r.root, &["worktree", "add", &format!("../{lr}"), "-b", lr]);
+        ok(&parent.join(lr), &["run", "-m", lr, "--", "true"]);
+    }
+    ok(&r.root, &["run", "-m", "main", "--", "true"]);
+
+    let messages = |rev: &str| -> Vec<String> {
+        ok(&r.root, &["runs", rev])
+            .lines()
+            .map(|l| l.split_whitespace().last().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(messages("lr1"), ["lr1"]);
+    assert_eq!(messages("main"), ["main"]);
+    assert_eq!(messages(&head), ["main", "lr2", "lr1"]);
+    let id = ok(&r.root, &["runs", "lr2"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    assert!(ok(&r.root, &["show", &id]).contains("Branch:  lr2\n"));
+}
+
+#[test]
 fn a_token_in_the_message_is_masked_in_the_run_and_its_outputs() {
     let r = repo();
     let token = format!("hf_{}", "a".repeat(34));
