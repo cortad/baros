@@ -1,45 +1,55 @@
 use std::collections::BTreeMap;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use ignore::{DirEntry, WalkBuilder, WalkState};
 
 use super::{IGNORE_FILE, Spec, covered, covers};
-use crate::fs::TEMP_PREFIX;
+use crate::fs::{TEMP_PREFIX, is_temp_name};
 use crate::index::Index;
 use crate::output::clean;
 use crate::pool;
 use crate::repo::{DIR, Repo};
 
+pub(super) struct Found {
+    pub files: BTreeMap<String, Metadata>,
+    /// Files a killed checkout left half written, with their sizes.
+    pub leftovers: Vec<(String, u64)>,
+}
+
 /// The files on disk under `specs`: everything the walk finds outside `.baros`, `.git` and what
 /// `.barosignore` excludes, plus tracked files the ignore rules hide, which stay tracked. Both
 /// are left out as files too, the pointers that git and `baros worktree add` leave in a working
 /// tree, and so is any directory holding a `.baros` of its own: another repository, or another
-/// working tree of this one. Files a killed baros left half written, which carry its temporary
-/// prefix, are never listed.
-pub(super) fn scan(
-    repo: &Repo,
-    index: &Index,
-    specs: &[Spec],
-) -> Result<BTreeMap<String, Metadata>> {
+/// working tree of this one. Files that carry the temporary prefix are never listed; the ones
+/// named as baros names them come back as leftovers.
+pub(super) fn scan(repo: &Repo, index: &Index, specs: &[Spec]) -> Result<Found> {
     let root = repo.root.clone();
     let filter_specs = specs.to_vec();
+    let leftovers = Arc::new(Mutex::new(Vec::new()));
+    let seen_leftovers = Arc::clone(&leftovers);
     let mut walk = WalkBuilder::new(&repo.root);
     walk.standard_filters(false)
         .add_custom_ignore_filename(IGNORE_FILE)
         .filter_entry(move |entry| {
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with(TEMP_PREFIX))
-            {
-                return false;
-            }
             let Ok(rel) = entry.path().strip_prefix(&root) else {
                 return false;
             };
+            if let Some(name) = entry.file_name().to_str()
+                && name.starts_with(TEMP_PREFIX)
+            {
+                if is_temp_name(name)
+                    && let Some(rel) = rel.to_str()
+                    && let Ok(meta) = entry.metadata()
+                    && meta.is_file()
+                {
+                    let mut seen = seen_leftovers.lock().unwrap_or_else(|e| e.into_inner());
+                    seen.push((rel.to_owned(), meta.len()));
+                }
+                return false;
+            }
             let Some(rel) = rel.to_str() else { return true };
             if matches!(entry.file_name().to_str(), Some(".git" | DIR)) {
                 return false;
@@ -77,7 +87,12 @@ pub(super) fn scan(
             found.insert(path.clone(), meta);
         }
     }
-    Ok(found)
+    let mut leftovers = std::mem::take(&mut *leftovers.lock().unwrap_or_else(|e| e.into_inner()));
+    leftovers.sort();
+    Ok(Found {
+        files: found,
+        leftovers,
+    })
 }
 
 /// How many tracked files make a working tree worth walking on every core. Below it the threads

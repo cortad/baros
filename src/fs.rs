@@ -15,6 +15,17 @@ static COUNTER: AtomicU64 = AtomicU64::new(0);
 /// still has it was left by a baros that was killed, and is never tracked or listed.
 pub const TEMP_PREFIX: &str = ".baros-tmp-";
 
+/// Whether `name` is one [`temp_file`] makes: the prefix, a pid and a counter.
+pub fn is_temp_name(name: &str) -> bool {
+    name.strip_prefix(TEMP_PREFIX)
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(pid, n)| {
+            [pid, n]
+                .iter()
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        })
+}
+
 /// Creates a file in `dir` under a name no other writer holds, so it can be renamed into place
 /// once complete. Processes on different hosts may share a pid; `create_new` settles the tie.
 pub fn temp_file(dir: &Path) -> io::Result<(File, PathBuf)> {

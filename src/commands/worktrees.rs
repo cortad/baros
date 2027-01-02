@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use ignore::WalkBuilder;
 
 use crate::cli::WorktreeAction;
+use crate::fs::is_temp_name;
 use crate::id::Id;
 use crate::index::Index;
 use crate::output::{clean, count};
@@ -199,7 +200,8 @@ fn remove(repo: &Repo, path: &Path, force: bool) -> Result<()> {
 }
 
 /// Refuses to delete a working tree that holds anything the repository could not give back:
-/// changes to tracked files, or any file it does not track, ignored files included.
+/// changes to tracked files, or any file it does not track, ignored files included. What a
+/// killed checkout left half written is not counted.
 fn refuse_unsaved(tree: &Repo) -> Result<()> {
     let root = clean(&tree.root.display().to_string());
     if !worktree::status(tree)?.is_clean() {
@@ -211,7 +213,12 @@ fn refuse_unsaved(tree: &Repo) -> Result<()> {
         let entry = entry?;
         let rel = entry.path().strip_prefix(&tree.root)?;
         let tracked = rel.to_str().is_some_and(|p| index.entries.contains_key(p));
-        if !entry.file_type().is_some_and(|t| t.is_dir()) && !tracked && rel != Path::new(DIR) {
+        let leftover = entry.file_name().to_str().is_some_and(is_temp_name);
+        if !entry.file_type().is_some_and(|t| t.is_dir())
+            && !tracked
+            && !leftover
+            && rel != Path::new(DIR)
+        {
             untracked.push(rel.display().to_string());
         }
     }

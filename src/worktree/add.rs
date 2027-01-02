@@ -25,7 +25,7 @@ pub struct Added {
 pub fn add(repo: &Repo, specs: &[Spec]) -> Result<Added> {
     let _tree = repo.lock_worktree()?;
     let before = Index::load(repo)?;
-    let found = scan(repo, &before, specs)?;
+    let found = scan(repo, &before, specs)?.files;
     for spec in specs.iter().filter(|spec| !spec.is_empty()) {
         if !found.keys().any(|p| covers(spec, p)) && !before.entries.keys().any(|p| covers(spec, p))
         {
