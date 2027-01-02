@@ -61,11 +61,11 @@ impl Local {
 }
 
 /// Makes the working tree and the index hold `target`, writing only the files that differ.
-/// Nothing on disk is lost unless `local` says so: changes to tracked files stop it, and so
-/// does any file in the way of the target, untracked or ignored, unless its bytes already
-/// match, and any file that changes after it was looked at. `then` runs under the same lock
-/// that writes the index, so HEAD or a branch moves together with the files and no other writer
-/// sees one without the other.
+/// Nothing on disk is lost unless `local` says so: changes to tracked files stop it unless the
+/// target holds them too, and so does any file in the way of the target, untracked or ignored,
+/// unless its bytes already match, and any file that changes after it was looked at. `then` runs
+/// under the same lock that writes the index, so HEAD or a branch moves together with the files
+/// and no other writer sees one without the other.
 pub fn checkout(
     repo: &Repo,
     target: &Snapshot,
@@ -75,9 +75,12 @@ pub fn checkout(
     let _tree = repo.lock_worktree()?;
     let status = status(repo)?;
     let keep = local != Local::Discard;
-    if keep && !status.is_clean() {
-        bail!("your working tree has changes; {}", local.refusal());
-    }
+    let carried = if keep {
+        carried_over(repo, &status, target, local)?
+    } else {
+        Vec::new()
+    };
+    let carried_paths: HashSet<&String> = carried.iter().map(|(path, _)| path).collect();
     let index = Index::load(repo)?;
     let current = index.snapshot();
     let removals: Vec<&String> = current
@@ -88,6 +91,7 @@ pub fn checkout(
     let mut writes: Vec<(&String, &Leaf)> = target
         .iter()
         .filter(|(p, leaf)| current.get(*p) != Some(leaf) || changed.contains(p))
+        .filter(|(p, _)| !carried_paths.contains(p))
         .collect();
     let way = in_the_way(repo, &writes, &current, &removals, local)?;
     let kept: HashSet<&str> = way.kept.iter().map(|(path, _)| path.as_str()).collect();
@@ -145,7 +149,7 @@ pub fn checkout(
     let _lock = repo.lock()?;
     let mut next = Index::load(repo)?;
     next.entries.retain(|p, _| target.contains_key(p));
-    for (path, stat) in &way.kept {
+    for (path, stat) in way.kept.iter().chain(&carried) {
         next.entries.insert(
             path.clone(),
             Entry {
@@ -170,6 +174,46 @@ pub fn checkout(
     }
     next.save(repo)?;
     then()
+}
+
+/// The changed files that already hold what `target` puts at their path, with the stat data read
+/// before they were hashed, so they stay as they are and the index takes them over: the edit a
+/// run was made on, when the run is merged. A change the target does not hold would be lost, so
+/// it stops the checkout, as does a file the target removes that is still on disk.
+fn carried_over(
+    repo: &Repo,
+    status: &Status,
+    target: &Snapshot,
+    local: Local,
+) -> Result<Vec<(String, Stat)>> {
+    let mut paths: Vec<&String> = status
+        .staged
+        .iter()
+        .chain(&status.unstaged)
+        .map(|(_, path)| path)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    let mut carried = Vec::new();
+    for path in paths {
+        let on_disk = match fs::symlink_metadata(repo.root.join(path)) {
+            Ok(meta) => Some(meta),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("cannot read {path}")),
+        };
+        match (target.get(path), on_disk) {
+            (None, None) => {}
+            (Some(leaf), Some(meta))
+                if meta.is_file()
+                    && is_exec(&meta) == leaf.exec
+                    && hash(repo, path)? == leaf.content =>
+            {
+                carried.push((path.clone(), Stat::of(&meta)));
+            }
+            _ => bail!("your working tree has changes; {}", local.refusal()),
+        }
+    }
+    Ok(carried)
 }
 
 /// Whether a file is as `status` saw it: the same stat data, or still absent.

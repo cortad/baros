@@ -249,10 +249,16 @@ Author information is unverified.
 ### Switching branches and restoring files
 
 `baros switch` and `baros checkout` refuse to proceed if tracked files
-have uncommitted changes.
+have uncommitted changes that the version being checked out doesn't
+hold.
 
-The exception is `baros switch -c`. It creates a branch at the current
-commit and keeps your changes as they are.
+A changed file that already has exactly the contents and executable
+bit being checked out stays as it is. So after you change `train.py`
+and run it, `baros merge <run>` brings in that run without asking you
+to commit the change first, since the run holds it.
+
+The other exception is `baros switch -c`. It creates a branch at the
+current commit and keeps your changes as they are.
 
 Both commands refuse to overwrite a file the index doesn't track, even
 if it's ignored. If the file already has exactly the contents and
