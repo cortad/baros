@@ -582,6 +582,12 @@ If you move a working tree, the next baros command inside it records
 its new location. Moving the main working tree breaks the other trees
 until you put it back where it was.
 
+A copy of an added working tree, made with `cp -R`, would share its
+`HEAD` and index with the original, so baros refuses to work in the
+copy while the original is still there. Use `baros worktree add` for
+a second tree. Once the original is deleted, the copy counts as the
+moved tree.
+
 A working tree inside another is left out of the outer tree's
 `status` and `add`. The same applies to any directory containing
 its own repository.
