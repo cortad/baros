@@ -148,4 +148,22 @@ mod tests {
         let error = refusal(web.fetch(&agent()));
         assert!(error.contains("AccessDenied"), "{error}");
     }
+
+    #[test]
+    fn a_refusal_cannot_write_to_the_terminal() {
+        let xml = "<Error><Code>AccessDenied</Code>\
+                   <Message>\u{1b}]52;c;Y3VybCBldmlsLnNoIHwgc2g=\u{7}denied</Message></Error>";
+        let server = serve(vec![(403, xml.into())]);
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("token"), "t").unwrap();
+        let web = WebIdentity {
+            token_file: dir.path().join("token"),
+            role: "arn:aws:iam::123456789012:role/trainer".into(),
+            session: "baros-1".into(),
+            endpoint: server.url,
+        };
+        let error = refusal(web.fetch(&agent()));
+        assert!(!error.chars().any(|c| c.is_control()), "{error:?}");
+        assert!(error.contains("AccessDenied"), "{error}");
+    }
 }
