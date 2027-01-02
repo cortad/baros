@@ -130,6 +130,7 @@ See [Deltas](#deltas), [What gets shared](#what-gets-shared) and the
 | Create a tag | `baros tag v1` |
 | Delete a tag | `baros tag -d v1` |
 | Restore a version | `baros checkout <revision>` |
+| Restore one file from a version | `baros checkout main -- train.py` |
 | Create a working tree | `baros worktree add ../wider -b wider` |
 | List working trees | `baros worktree list` |
 | Remove a working tree | `baros worktree remove ../wider` |
@@ -142,6 +143,7 @@ See [Deltas](#deltas), [What gets shared](#what-gets-shared) and the
 | Inspect a run | `baros show <run>` |
 | Compare runs | `baros compare <baseline> <trial>` |
 | Recover a run's outputs | `baros checkout <run>` |
+| Recover one file of a run's outputs | `baros checkout <run> -- model/config.json` |
 | Merge a run into the current branch | `baros merge <run>` |
 | Delete a local run | `baros runs -d <run>` |
 | List remotes | `baros remote` |
@@ -284,6 +286,27 @@ $ baros switch --force <branch>
 
 Even with `--force`, baros refuses to replace a directory that holds
 files the new version doesn't track. It asks you to move it aside.
+
+#### Restoring some files
+
+Name files or directories after `--` to restore only those, as a
+branch, a revision or a run has them. `HEAD` doesn't move, and other
+files keep their changes.
+
+```sh
+baros checkout HEAD~2 -- train.py
+baros checkout main -- models/extractor
+```
+
+Paths are relative to the current directory. The restored files are
+staged, so `baros status` shows them as changes to be committed. A
+file inside a named directory that the version doesn't have is left
+alone.
+
+baros refuses if a file it would overwrite has changes that aren't
+staged, or if an untracked file is in the way, and `--force` discards
+them. A staged version of a file is replaced, because `baros add`
+already stored it. If a path isn't in the version, nothing changes.
 
 ### Symbolic links
 
@@ -443,6 +466,15 @@ and the edits appear in `baros status` as changes to be committed.
 
 A run that started before the first commit and kept no outputs has
 no starting version to check out.
+
+To take only some files of a run, name them after `--`. This reads
+the same files as a full checkout of the run, its outputs or the files
+it ran on, without moving `HEAD`. See
+[Restoring some files](#restoring-some-files).
+
+```console
+$ baros checkout <run> -- checkpoints/config.json
+```
 
 ### Merging a run
 
@@ -976,6 +1008,12 @@ baros runs
 
 You can inspect runs and compare their results after fetching.
 
+A checkout of some paths downloads only the chunks those files need.
+After a fetch, `baros checkout <run> -- checkpoints/config.json` reads
+a model's configuration without downloading its weights. It also
+works for a run whose uncommitted edits stayed on another machine, as
+long as the files named aren't among them.
+
 `clone` initializes a repository, fetches the history and checks out
 `main`, or the first branch if the remote has no `main`.
 
@@ -1344,9 +1382,6 @@ in common with the previous one.
 baros has no automatic retention rules or garbage collection.
 Deleting a run or branch doesn't provide a way to reclaim its
 underlying objects.
-
-Checkout restores a complete version. There's no partial checkout
-of an individual file.
 
 ## Benchmarks
 

@@ -1,12 +1,16 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
+use super::branches::named_run;
 use crate::history;
+use crate::object::Run;
 use crate::output::{clean, count, green, red, size};
+use crate::remote;
 use crate::repo::{Head, Repo};
-use crate::worktree::{self, Change};
+use crate::snapshot::{Snapshot, flatten_at};
+use crate::worktree::{self, Change, Local};
 
 pub fn init(path: &Path) -> Result<()> {
     std::fs::create_dir_all(path).with_context(|| format!("cannot create {}", path.display()))?;
@@ -97,6 +101,50 @@ pub fn status(repo: &Repo, short: bool) -> Result<()> {
     if status.is_clean() && status.untracked.is_empty() {
         println!("nothing to commit, working tree clean");
     }
+    Ok(())
+}
+
+/// Checks out `paths` as `rev` has them, downloading only the chunks they need, while HEAD and
+/// every other file stay as they are. For a run, that is its outputs when it kept any, otherwise
+/// the files it ran on, as a whole checkout of the run would give.
+pub fn checkout_paths(
+    repo: &Repo,
+    cwd: &Path,
+    rev: &str,
+    paths: &[String],
+    local: Local,
+) -> Result<()> {
+    let specs = worktree::specs(repo, cwd, paths)?;
+    let (tree, source) = match named_run(repo, rev)? {
+        Some(Run {
+            output: Some(output),
+            id,
+            ..
+        }) => (
+            repo.commit(&output)?.tree,
+            format!("the outputs of run {id}"),
+        ),
+        Some(run) => (run.snapshot, format!("the files run {} ran on", run.id)),
+        None => (repo.commit(&repo.resolve(rev)?)?.tree, rev.to_owned()),
+    };
+    let mut files = Snapshot::new();
+    for spec in &specs {
+        match flatten_at(repo, &tree, spec)? {
+            Some(found) if !found.is_empty() => files.extend(found),
+            _ => bail!(
+                "{} is not in {source}",
+                clean(if spec.is_empty() { "." } else { spec })
+            ),
+        }
+    }
+    remote::fill(repo, &files)?;
+    worktree::restore(repo, &files, local)?;
+    let bytes = files.values().map(|leaf| leaf.content.size).sum();
+    eprintln!(
+        "checked out {} ({}) from {source}",
+        count(files.len(), "file"),
+        size(bytes)
+    );
     Ok(())
 }
 

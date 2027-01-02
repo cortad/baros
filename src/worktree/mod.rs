@@ -3,6 +3,7 @@
 
 mod add;
 mod checkout;
+mod restore;
 mod scan;
 mod status;
 
@@ -15,6 +16,7 @@ use anyhow::{Context, Result, bail};
 
 pub use add::add;
 pub use checkout::{Local, checkout};
+pub use restore::restore;
 pub use status::{Change, changes, status};
 
 use crate::chunk;

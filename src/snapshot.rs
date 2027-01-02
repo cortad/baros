@@ -22,6 +22,11 @@ pub type Snapshot = BTreeMap<String, Leaf>;
 /// too deep, that holds more entries than any version could, or that names a path as both a
 /// file and a directory is refused before anything acts on it.
 pub fn flatten(repo: &Repo, tree: &Id) -> Result<Snapshot> {
+    flatten_below(repo, tree, "")
+}
+
+/// Every file `tree` holds, with `prefix` and a `/` before each path when it is not empty.
+fn flatten_below(repo: &Repo, tree: &Id, prefix: &str) -> Result<Snapshot> {
     let mut walk = Walk {
         repo,
         trees: HashMap::new(),
@@ -29,13 +34,39 @@ pub fn flatten(repo: &Repo, tree: &Id) -> Result<Snapshot> {
         path_bytes: 0,
         out: Snapshot::new(),
     };
-    walk.collect(tree, "")?;
+    walk.collect(tree, prefix)?;
     check_paths(&walk.out)?;
     Ok(walk.out)
 }
 
+/// The files at or under `path` in `tree`, keyed by their full paths, reading only the trees on
+/// the way there and below it; `""` is the whole tree. `None` when `tree` holds no such path.
+pub fn flatten_at(repo: &Repo, tree: &Id, path: &str) -> Result<Option<Snapshot>> {
+    if path.is_empty() {
+        return flatten(repo, tree).map(Some);
+    }
+    let Some(entry) = entry_at(repo, tree, path)? else {
+        return Ok(None);
+    };
+    if entry.content.kind == Kind::Tree {
+        return flatten_below(repo, &entry.content.id, path).map(Some);
+    }
+    let leaf = Leaf {
+        content: entry.content,
+        exec: entry.exec,
+    };
+    Ok(Some(Snapshot::from([(path.to_owned(), leaf)])))
+}
+
 /// The file at `path` in `tree`, reading only the trees on the way to it.
 pub fn find(repo: &Repo, tree: &Id, path: &str) -> Result<Option<FileRef>> {
+    Ok(entry_at(repo, tree, path)?
+        .map(|entry| entry.content)
+        .filter(|content| content.kind != Kind::Tree))
+}
+
+/// The entry `path` names in `tree`, a file or a directory.
+fn entry_at(repo: &Repo, tree: &Id, path: &str) -> Result<Option<Entry>> {
     let mut tree = *tree;
     let mut names = path.split('/').peekable();
     while let Some(name) = names.next() {
@@ -44,8 +75,8 @@ pub fn find(repo: &Repo, tree: &Id, path: &str) -> Result<Option<FileRef>> {
             return Ok(None);
         };
         match (names.peek(), entry.content.kind) {
+            (None, _) => return Ok(Some(entry)),
             (Some(_), Kind::Tree) => tree = entry.content.id,
-            (None, kind) if kind != Kind::Tree => return Ok(Some(entry.content)),
             _ => return Ok(None),
         }
     }
@@ -186,7 +217,48 @@ fn build(files: &[(&str, Leaf)], save: &dyn Fn(&[u8]) -> Result<Id>) -> Result<F
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::{btree_set, vec};
+    use proptest::prelude::*;
+
     use super::*;
+
+    /// Paths over names that sort on either side of `/`, as `a-b` and `a.b` do around `a/`.
+    fn path() -> impl Strategy<Value = String> {
+        let name = prop_oneof![Just("a"), Just("b"), Just("a-b"), Just("a.b")];
+        vec(name, 1..4).prop_map(|names| names.join("/"))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn flatten_at_gives_the_files_at_or_under_a_path(
+            paths in btree_set(path(), 1..24),
+            spec in prop_oneof![Just(String::new()), path()],
+            exec: bool,
+        ) {
+            let snapshot: Snapshot = paths
+                .iter()
+                .filter(|p| !paths.iter().any(|q| q.starts_with(&format!("{p}/"))))
+                .map(|p| {
+                    let content = FileRef { kind: Kind::Blob, id: Id::of(p.as_bytes()), size: 1 };
+                    (p.clone(), Leaf { content, exec })
+                })
+                .collect();
+            let dir = tempfile::tempdir().unwrap();
+            let repo = Repo::init(dir.path()).unwrap();
+            let root = write_tree(&repo.store, &snapshot).unwrap();
+            let under: Snapshot = snapshot
+                .iter()
+                .filter(|(p, _)| {
+                    spec.is_empty() || **p == spec || p.starts_with(&format!("{spec}/"))
+                })
+                .map(|(p, leaf)| (p.clone(), *leaf))
+                .collect();
+            let found = flatten_at(&repo, &root, &spec).unwrap();
+            prop_assert_eq!(found, (!under.is_empty()).then_some(under));
+        }
+    }
 
     #[test]
     fn nested_paths_round_trip() {

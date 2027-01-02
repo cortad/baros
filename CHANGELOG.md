@@ -2,6 +2,12 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- `baros checkout <rev> -- <path>...` restores some files or directories from a branch, a revision or a run, and stages them. `HEAD` and the other files stay as they are, and only the chunks of the files named are downloaded from a remote. For a run, the paths are read from its outputs, or from the files it ran on when it kept none. A file with changes that aren't staged, or an untracked file in the way, stops it unless `--force` is given. A staged version is replaced. In one run on a Mac with a directory remote, taking the 30-byte `config.json` of a run that kept it beside a 128 MiB checkpoint downloaded 30 bytes in 16 ms. Checking out the whole run downloaded 128 MiB in 207 ms. Both are medians of three.
+
 ## 0.3.0
 
 ### Upgrading
