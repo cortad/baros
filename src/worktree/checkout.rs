@@ -112,6 +112,7 @@ pub fn checkout(
         unchanged(path)?;
     }
 
+    remove_leftovers(repo, &status.leftovers)?;
     for path in removals {
         let full = repo.root.join(path);
         match fs::remove_file(&full) {
@@ -170,6 +171,22 @@ pub fn checkout(
     }
     next.save(repo)?;
     then()
+}
+
+/// Removes the files killed checkouts left half written. Only a checkout writes temporary files
+/// into the working tree, and it holds the working-tree lock this one holds now, so none of
+/// them belongs to a baros that is still running.
+fn remove_leftovers(repo: &Repo, leftovers: &[(String, u64)]) -> Result<()> {
+    for (path, _) in leftovers {
+        refuse_links(&repo.root, path)?;
+        match fs::remove_file(repo.root.join(path)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("cannot remove {}", clean(path)));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Whether a file is as `status` saw it: the same stat data, or still absent.

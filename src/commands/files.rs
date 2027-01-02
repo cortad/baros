@@ -94,6 +94,14 @@ pub fn status(repo: &Repo, short: bool) -> Result<()> {
             println!("\t{}", red(&clean(path)));
         }
     }
+    if !status.leftovers.is_empty() {
+        let bytes = status.leftovers.iter().map(|(_, size)| size).sum();
+        println!(
+            "\n{} ({}) left by an interrupted checkout; the next checkout or switch removes them",
+            count(status.leftovers.len(), "unfinished file"),
+            size(bytes)
+        );
+    }
     if status.is_clean() && status.untracked.is_empty() {
         println!("nothing to commit, working tree clean");
     }
