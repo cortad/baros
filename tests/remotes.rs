@@ -313,6 +313,53 @@ fn a_failed_clone_leaves_nothing_and_an_emptied_remote_is_filled_again() {
     );
 }
 
+/// The key of the one object in `root`'s store that holds `needle`.
+fn key_holding(root: &std::path::Path, needle: &[u8]) -> PathBuf {
+    let store = root.join(".baros");
+    let mut found = fs::read_dir(store.join("objects"))
+        .unwrap()
+        .flat_map(|fanout| fs::read_dir(fanout.unwrap().path()).unwrap())
+        .map(|object| object.unwrap().path())
+        .filter(|path| {
+            let bytes = fs::read(path).unwrap();
+            bytes.windows(needle.len()).any(|w| w == needle)
+        });
+    let path = found.next().unwrap();
+    assert!(found.next().is_none());
+    path.strip_prefix(&store).unwrap().to_owned()
+}
+
+#[test]
+fn push_replaces_an_object_planted_under_its_name() {
+    let (dir, ana, _bo, shared) = remote_pair();
+    fs::write(ana.join("w.bin"), "weights-v3-content\n").unwrap();
+    ok(&ana, &["add", "w.bin"]);
+    ok(&ana, &["commit", "-m", "Weights v3"]);
+    let key = key_holding(&ana, b"weights-v3-content");
+    let object = fs::read(ana.join(".baros").join(&key)).unwrap();
+    let planted = std::path::Path::new(&shared).join(&key);
+    fs::create_dir_all(planted.parent().unwrap()).unwrap();
+    let forged = String::from_utf8_lossy(&object).replace("v3", "EV");
+    assert_eq!(forged.len(), object.len());
+    fs::write(&planted, forged).unwrap();
+
+    let out = said(&ana, &["push"]);
+    assert!(
+        out.contains("warning: replaced 1 object on the remote"),
+        "{out}"
+    );
+    assert_eq!(fs::read(&planted).unwrap(), object);
+    ok(dir.path(), &["clone", &shared, "cara"]);
+    let cloned = fs::read(dir.path().join("cara/w.bin")).unwrap();
+    assert_eq!(cloned, b"weights-v3-content\n");
+
+    fs::write(ana.join("w.bin"), "weights-v4-content\n").unwrap();
+    ok(&ana, &["add", "w.bin"]);
+    ok(&ana, &["commit", "-m", "Weights v4"]);
+    let out = said(&ana, &["push"]);
+    assert!(!out.contains("replaced"), "{out}");
+}
+
 #[test]
 fn a_fetched_tag_never_lands_on_a_local_one_of_another_case() {
     let (_dir, ana, bo, _) = remote_pair();

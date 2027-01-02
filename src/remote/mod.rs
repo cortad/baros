@@ -28,9 +28,10 @@ const MARKER: &str = "baros";
 pub trait Remote: Sync {
     /// The bytes under `key`, or `None` when there are none.
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>>;
-    /// Stores an object. Object keys are hashes of their bytes, so a key that exists already
-    /// holds the same bytes and is left as it is. Returns whether this call created the key.
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool>;
+    /// Stores an object. Object keys are hashes of their bytes, so a key that already holds
+    /// these bytes is left as it is. A key that holds anything else was planted or damaged, and
+    /// is overwritten: readers refuse the wrong copy, so only a writer can repair it.
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<Put>;
     /// Removes an object a failed push created. A key that does not exist is not an error.
     fn delete(&self, key: &str) -> Result<()>;
     /// Whether `key` exists, without reading it.
@@ -41,6 +42,17 @@ pub trait Remote: Sync {
     /// Returns false when another writer got there first. This is how refs move: every writer
     /// that lost the race learns it, and no update is ever silently overwritten.
     fn swap(&self, key: &str, old: Option<&[u8]>, new: &[u8]) -> Result<bool>;
+}
+
+/// What [`Remote::put`] found under the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Put {
+    /// Nothing: this call created it.
+    Created,
+    /// These bytes already.
+    Present,
+    /// Other bytes, now overwritten with these.
+    Replaced,
 }
 
 /// Opens a remote that `baros remote add` prepared. `hint` says what to check when there is

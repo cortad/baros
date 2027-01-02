@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use anyhow::{Error, Result};
 
-use super::Remote;
 use super::graph::{Node, TRANSFERS, collect, object_key};
+use super::{Put, Remote};
 use crate::id::Id;
 use crate::pool;
 use crate::repo::Repo;
@@ -13,6 +13,8 @@ use crate::repo::Repo;
 /// not reach, so a refused or failed push leaves nothing new behind.
 pub(super) struct Sent {
     pub bytes: u64,
+    /// Objects the remote held with the wrong bytes, which this push overwrote.
+    pub replaced: usize,
     created: Vec<Id>,
     reached: Vec<(Id, Node)>,
 }
@@ -20,22 +22,25 @@ pub(super) struct Sent {
 impl Sent {
     /// Uploads `ids`. When any upload fails, deletes the objects the others created.
     pub fn upload(repo: &Repo, remote: &dyn Remote, name: &str, ids: &[Id]) -> Result<Sent> {
-        let results = pool::map(TRANSFERS, ids, |id| -> Result<(u64, bool)> {
+        let results = pool::map(TRANSFERS, ids, |id| -> Result<(u64, Put)> {
             let bytes = repo.store.read(id)?;
             Ok((bytes.len() as u64, remote.put(&object_key(id), &bytes)?))
         });
         let mut sent = Sent {
             bytes: 0,
+            replaced: 0,
             created: Vec::new(),
             reached: Vec::new(),
         };
         let mut failed = None;
         for (id, result) in ids.iter().zip(results) {
             match result {
-                Ok((bytes, created)) => {
+                Ok((bytes, put)) => {
                     sent.bytes += bytes;
-                    if created {
-                        sent.created.push(*id);
+                    match put {
+                        Put::Created => sent.created.push(*id),
+                        Put::Replaced => sent.replaced += 1,
+                        Put::Present => {}
                     }
                 }
                 Err(error) => failed = failed.or(Some(error)),
