@@ -747,9 +747,12 @@ store every version whole instead, run `baros config core.deltas false`.
 
 Deltas are new in baros 0.3.0, and baros 0.2.x cannot read them. Once
 0.3.0 has stored a delta in a repository, 0.2.x reports those chunks as
-missing, and `baros fetch` cannot bring back a version that was never
-pushed. To go back to 0.2.x, push from 0.3.0 first: a remote receives
-every chunk whole.
+missing, and a checkout cannot bring back a version that was never
+pushed. To go back to 0.2.x, first push every branch you want to keep
+from 0.3.0: a remote receives every chunk whole. A push does not send
+runs' uncommitted edits, so 0.2.x cannot read those 0.3.0 stored as
+deltas. Keep 0.3.0 in a repository whose runs' edits you still need;
+sending them with `--with-edits` publishes them.
 
 Chunks, trees, commits, and run records are immutable objects, each stored
 once under its BLAKE3 hash. Objects are written using an atomic rename
