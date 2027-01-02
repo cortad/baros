@@ -139,7 +139,9 @@ See [Deltas](#deltas), [What gets shared](#what-gets-shared) and the
 | List runs on a revision | `baros runs main` |
 | Find the lowest reported loss | `baros runs --sort loss -n 1` |
 | Find the highest reported accuracy | `baros runs --sort=-eval/accuracy -n 1` |
+| Find the lowest loss at any step | `baros runs --sort eval/loss --best -n 1` |
 | Inspect a run | `baros show <run>` |
+| Print a run's metric series | `baros metrics <run> loss --csv` |
 | Compare runs | `baros compare <baseline> <trial>` |
 | Recover a run's outputs | `baros checkout <run>` |
 | Merge a run into the current branch | `baros merge <run>` |
@@ -369,6 +371,13 @@ with open(os.environ["BAROS_METRICS"], "a") as metrics:
 
 Any language that can append to a file can report metrics this way.
 baros keeps the full series and the last value of each metric.
+`baros metrics` prints the series of a run, of all its metrics or of
+one, and `--csv` gives it as `step,metric,value` rows for plotting.
+
+```sh
+baros metrics <run>
+baros metrics <run> eval/loss --csv > eval-loss.csv
+```
 
 If any lines in `$BAROS_METRICS` could not be read, `baros run` prints
 a warning.
@@ -399,6 +408,14 @@ comes first. Prefix the name with `-` for the largest first.
 
 Runs without that metric, or with a final value of `NaN`, come last.
 If no run reported a usable value, baros says so.
+
+For early stopping or a noisy evaluation, add `--best` to rank each
+run by its best value over every step instead: the smallest, or the
+largest with `-`. The listing shows it first, as `best eval/loss`.
+
+```sh
+baros runs --sort eval/loss --best -n 5
+```
 
 Ranking includes failed runs. Check the outcome before selecting a
 run to merge.

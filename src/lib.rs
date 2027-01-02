@@ -25,6 +25,7 @@ pub mod redact;
 mod remote;
 mod repo;
 mod run;
+mod series;
 mod snapshot;
 mod store;
 mod worktree;
