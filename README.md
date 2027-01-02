@@ -138,7 +138,7 @@ Saving a new version of a 1 GB model after a small edit.
 | **W&B or MLflow** | Keep your tracker. Wrap the training script in `baros run` to keep its exact inputs and outputs. [Report metrics](docs/guide.md#recording-metrics) to baros separately. |
 | **Training checkpoints** | Add `-o checkpoints` to keep the directory with each run. Go back to an earlier run by ID. |
 | **PyTorch DDP or Slurm** | Wrap the launcher in `baros run`. Record the job as one experiment and push to shared storage. |
-| **Rented GPUs** | Push before releasing the machine. Fetch the results on your laptop and check out the model you want. |
+| **Rented GPUs** | Commit your changes, or review them and send a run's edits with `push --with-edits <run>`. Then push before releasing the machine. Fetch the results on your laptop and check out the model you want. |
 | **Growing datasets** | Commit new examples as they arrive. Versions share the unchanged parts of the data. |
 | **Agents and parameter sweeps** | Start a working tree per experiment. Rank the runs by any reported metric and merge the one you want. |
 | **CI** | Clone the repository, check out a run and run your evaluation. Give the release a tag. |
