@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs::{self, File, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::{FileExt, PermissionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, PermissionsExt};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -92,7 +92,6 @@ pub fn checkout(
     let way = in_the_way(repo, &writes, &current, &removals, local)?;
     let kept: HashSet<&str> = way.kept.iter().map(|(path, _)| path.as_str()).collect();
     writes.retain(|(path, _)| !kept.contains(path.as_str()));
-    check_space(repo, &writes)?;
     for path in removals
         .iter()
         .copied()
@@ -100,6 +99,9 @@ pub fn checkout(
     {
         refuse_links(&repo.root, path)?;
     }
+    let free = free_space(&repo.root).context("cannot tell how much space the disk has free")?;
+    let gone: Vec<&String> = removals.iter().copied().chain(&way.replaced).collect();
+    check_space(&repo.root, &writes, &gone, free)?;
     let unchanged = |path: &str| -> Result<()> {
         if keep && !as_seen(repo, &status, path)? {
             bail!(
@@ -191,21 +193,43 @@ fn as_seen(repo: &Repo, status: &Status, path: &str) -> Result<bool> {
 }
 
 /// Refuses a checkout whose files add up to more than the disk has free, before anything is
-/// removed or written. Each file is written in full beside the one it replaces, so none of the
-/// space the old versions hold counts.
-fn check_space(repo: &Repo, writes: &[(&String, &Leaf)]) -> Result<()> {
+/// removed or written. The files in `gone` are removed before the first write, so the blocks
+/// they hold count as free. Files the checkout replaces do not: each is written in full beside
+/// its old version, which holds its space until the rename.
+fn check_space(
+    root: &Path,
+    writes: &[(&String, &Leaf)],
+    gone: &[&String],
+    free: u64,
+) -> Result<()> {
     let need = writes
         .iter()
         .fold(0u64, |sum, (_, leaf)| sum.saturating_add(leaf.content.size));
-    let free = free_space(&repo.root).context("cannot tell how much space the disk has free")?;
-    if need > free {
+    let freed = gone
+        .iter()
+        .fold(0u64, |sum, path| sum.saturating_add(freed(root, path)));
+    let room = free.saturating_add(freed);
+    if need > room {
+        let counting = if freed > 0 {
+            format!(", {} counting the files it removes", size(room))
+        } else {
+            String::new()
+        };
         bail!(
-            "this checkout writes {} and the disk has {} free; make room, then run it again",
+            "this checkout writes {} and the disk has {} free{counting}; make room, then run it again",
             size(need),
             size(free)
         );
     }
     Ok(())
+}
+
+/// The space removing `path` gives back: the blocks of a regular file that no other link keeps.
+fn freed(root: &Path, path: &str) -> u64 {
+    match fs::symlink_metadata(root.join(path)) {
+        Ok(meta) if meta.is_file() && meta.nlink() == 1 => meta.blocks().saturating_mul(512),
+        _ => 0,
+    }
 }
 
 /// What stands where the target puts its files.
@@ -473,5 +497,52 @@ mod tests {
         );
         assert!(!dir.path().join("weights.bin").exists());
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Checks a checkout that writes `new.bin` of 1 MiB while removing `old.bin`, which holds
+    /// 1 MiB, with 256 KiB free on the disk.
+    fn fits_removing_old(root: &Path) -> Result<()> {
+        let leaf = Leaf {
+            content: FileRef {
+                kind: Kind::Blob,
+                id: crate::id::Id::of(b"new"),
+                size: 1 << 20,
+            },
+            exec: false,
+        };
+        let (new, old) = ("new.bin".to_owned(), "old.bin".to_owned());
+        check_space(root, &[(&new, &leaf)], &[&old], 256 << 10)
+    }
+
+    #[test]
+    fn a_checkout_counts_the_space_its_removals_free() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("old.bin"), vec![1; 1 << 20]).unwrap();
+        fits_removing_old(dir.path()).unwrap();
+    }
+
+    #[test]
+    fn a_removal_another_link_keeps_frees_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("old.bin"), vec![1; 1 << 20]).unwrap();
+        fs::hard_link(dir.path().join("old.bin"), dir.path().join("backup.bin")).unwrap();
+        let refused = fits_removing_old(dir.path()).unwrap_err().to_string();
+        assert!(
+            refused.contains("writes 1.0 MiB and the disk has 256 KiB free;"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_sparse_removal_frees_only_the_blocks_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = File::create(dir.path().join("old.bin")).unwrap();
+        old.set_len(1 << 30).unwrap();
+        old.write_all_at(&[1; 4096], 0).unwrap();
+        let refused = fits_removing_old(dir.path()).unwrap_err().to_string();
+        assert!(
+            refused.contains("counting the files it removes"),
+            "{refused}"
+        );
     }
 }
