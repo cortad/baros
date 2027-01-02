@@ -2,6 +2,7 @@
 //! starts with a line naming its kind. Objects can arrive from a shared remote, so decoding
 //! checks every field and refuses anything it did not write itself.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use anyhow::{Context, Result, bail};
@@ -126,6 +127,12 @@ impl Tree {
     }
 }
 
+/// The most times one chunk may appear in a list. A real file repeats a chunk where it holds one
+/// value over and over, such as zeroed optimizer state, which the chunker cuts at
+/// [`chunk::MAX_SIZE`], so this allows 256 GiB of one value in a file. Past it, a list costs a
+/// remote a few bytes per entry while a checkout writes a whole chunk for each.
+pub const MAX_REPEATS: usize = 1 << 16;
+
 /// The chunks of one file and their lengths, in order.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct List {
@@ -133,6 +140,22 @@ pub struct List {
 }
 
 impl List {
+    /// Refuses a list that names one chunk more than [`MAX_REPEATS`] times.
+    pub fn check_repeats(&self) -> Result<()> {
+        let mut seen: HashMap<&Id, usize> = HashMap::with_capacity(self.chunks.len());
+        for (id, _) in &self.chunks {
+            let count = seen.entry(id).or_default();
+            *count += 1;
+            if *count > MAX_REPEATS {
+                bail!(
+                    "the list names chunk {} more than {MAX_REPEATS} times",
+                    id.short()
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut out = String::with_capacity(6 + self.chunks.len() * 76);
         out.push_str("list\n");
@@ -142,8 +165,8 @@ impl List {
         out.into_bytes()
     }
 
-    /// Reads a list, refusing a chunk length no chunker makes: none is empty, and none is longer
-    /// than [`chunk::MAX_SIZE`].
+    /// Reads a list, refusing a chunk length no chunker makes, none empty and none longer than
+    /// [`chunk::MAX_SIZE`], and a chunk repeated more than [`MAX_REPEATS`] times.
     pub fn decode(bytes: &[u8]) -> Result<List> {
         let chunks = body(bytes, "list")?
             .map(|line| {
@@ -155,7 +178,9 @@ impl List {
                 Ok((parse_id(id)?, len))
             })
             .collect::<Result<_>>()?;
-        canonical(bytes, List { chunks }, List::encode, "list")
+        let list = canonical(bytes, List { chunks }, List::encode, "list")?;
+        list.check_repeats()?;
+        Ok(list)
     }
 }
 
@@ -322,6 +347,20 @@ mod tests {
         }
         let list = format!("list\n{id} {}\n", chunk::MAX_SIZE);
         assert_eq!(List::decode(list.as_bytes()).unwrap().chunks.len(), 1);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "tens of thousands of entries take minutes under Miri")]
+    fn lists_refuse_a_chunk_repeated_past_the_cap() {
+        let (id, other) = (Id::of(b"zeros"), Id::of(b"weights"));
+        let list = |repeats| {
+            let mut chunks = vec![(id, 4); repeats];
+            chunks.insert(1, (other, 4));
+            List { chunks }.encode()
+        };
+        assert!(List::decode(&list(MAX_REPEATS)).is_ok());
+        let refused = List::decode(&list(MAX_REPEATS + 1)).unwrap_err();
+        assert!(refused.to_string().contains(&id.short()), "{refused}");
     }
 
     #[test]

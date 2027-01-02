@@ -3,7 +3,7 @@ use std::io::{self, Read};
 use anyhow::{Result, bail};
 
 use crate::id::Id;
-use crate::object::{FileRef, Kind, List, MAX_OBJECT};
+use crate::object::{FileRef, Kind, List, MAX_OBJECT, MAX_REPEATS};
 
 pub const MIN_SIZE: usize = 256 * 1024;
 pub const AVG_SIZE: usize = 1024 * 1024;
@@ -92,8 +92,8 @@ pub fn split(mut reader: impl Read, mut sink: impl FnMut(&[u8]) -> Result<()>) -
 
 /// Chunks `reader` and hands every object it produces to `put`: each chunk, then the list of
 /// chunks when there is more than one. A single chunk is the file's content on its own. A file
-/// whose list would pass [`MAX_OBJECT`], several hundred GiB, is refused, since no remote would
-/// give the list back.
+/// whose list would pass [`MAX_OBJECT`], several hundred GiB, or repeat a chunk more than
+/// [`MAX_REPEATS`] times is refused, since no remote or checkout would take the list back.
 pub fn digest(reader: impl Read, mut put: impl FnMut(&Id, &[u8]) -> Result<()>) -> Result<FileRef> {
     digest_at(reader, |id, bytes, _| put(id, bytes))
 }
@@ -120,7 +120,14 @@ pub fn digest_at(
             size,
         });
     }
-    let list = List { chunks }.encode();
+    let list = List { chunks };
+    if list.check_repeats().is_err() {
+        bail!(
+            "a file of {} GiB repeats one chunk more than {MAX_REPEATS} times; split it into parts",
+            size >> 30
+        );
+    }
+    let list = list.encode();
     if list.len() as u64 > MAX_OBJECT {
         bail!(
             "a file of {} GiB needs a chunk list larger than an object can be; split it into parts",
