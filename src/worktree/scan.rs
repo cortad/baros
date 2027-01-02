@@ -24,38 +24,57 @@ pub(super) fn scan(
     index: &Index,
     specs: &[Spec],
 ) -> Result<BTreeMap<String, Metadata>> {
+    scan_with(repo, index, specs, Ignores::Follow)
+}
+
+/// Whether a walk leaves out what `.barosignore` ignores.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ignores {
+    Follow,
+    Skip,
+}
+
+/// Like [`scan`], with `.barosignore` followed or not.
+pub(super) fn scan_with(
+    repo: &Repo,
+    index: &Index,
+    specs: &[Spec],
+    ignores: Ignores,
+) -> Result<BTreeMap<String, Metadata>> {
     let root = repo.root.clone();
     let filter_specs = specs.to_vec();
     let mut walk = WalkBuilder::new(&repo.root);
-    walk.standard_filters(false)
-        .add_custom_ignore_filename(IGNORE_FILE)
-        .filter_entry(move |entry| {
-            if entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| name.starts_with(TEMP_PREFIX))
-            {
-                return false;
-            }
-            let Ok(rel) = entry.path().strip_prefix(&root) else {
-                return false;
-            };
-            let Some(rel) = rel.to_str() else { return true };
-            if matches!(entry.file_name().to_str(), Some(".git" | DIR)) {
-                return false;
-            }
-            if rel.is_empty() {
-                return true;
-            }
-            if entry.file_type().is_some_and(|t| t.is_dir())
-                && fs::symlink_metadata(entry.path().join(DIR)).is_ok()
-            {
-                return false;
-            }
-            filter_specs
-                .iter()
-                .any(|s| covers(s, rel) || covers(rel, s))
-        });
+    walk.standard_filters(false);
+    if ignores == Ignores::Follow {
+        walk.add_custom_ignore_filename(IGNORE_FILE);
+    }
+    walk.filter_entry(move |entry| {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(TEMP_PREFIX))
+        {
+            return false;
+        }
+        let Ok(rel) = entry.path().strip_prefix(&root) else {
+            return false;
+        };
+        let Some(rel) = rel.to_str() else { return true };
+        if matches!(entry.file_name().to_str(), Some(".git" | DIR)) {
+            return false;
+        }
+        if rel.is_empty() {
+            return true;
+        }
+        if entry.file_type().is_some_and(|t| t.is_dir())
+            && fs::symlink_metadata(entry.path().join(DIR)).is_ok()
+        {
+            return false;
+        }
+        filter_specs
+            .iter()
+            .any(|s| covers(s, rel) || covers(rel, s))
+    });
     let mut found: BTreeMap<String, Metadata> = if index.entries.len() < PARALLEL_FROM {
         walk.build()
             .filter_map(|entry| file(&repo.root, specs, entry).transpose())
