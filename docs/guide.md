@@ -341,6 +341,13 @@ baros warns you and records the run without outputs.
 Failed and interrupted runs are recorded too. The command's exit code
 passes through to the caller.
 
+A run is written down when it starts. If baros itself is killed, by
+the OOM killer, `kill -9` or a lost machine, the next command that
+lists runs records it with the outcome `unknown`, the metrics it
+reported and the last time it reported one as its end, without
+outputs. On the same machine, a killed baros also stops the command:
+it gets SIGTERM, then SIGKILL ten seconds later.
+
 See [What gets shared](#what-gets-shared) before pushing.
 
 ### Recording metrics

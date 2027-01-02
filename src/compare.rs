@@ -8,12 +8,14 @@ use crate::id::Id;
 use crate::object::{Kind, Outcome, Run};
 use crate::output::{clean, delta, duration, number, size};
 use crate::repo::Repo;
+use crate::run;
 use crate::snapshot::{Leaf, Snapshot, flatten};
 
 const FILE_ROWS: usize = 20;
 
-/// Every run in the repository, newest first.
+/// Every run in the repository, newest first, with those whose baros was killed recorded first.
 pub fn all_runs(repo: &Repo) -> Result<Vec<Run>> {
+    run::recover(repo)?;
     let mut runs = repo
         .refs("refs/runs")?
         .into_iter()
@@ -27,6 +29,7 @@ pub fn describe(outcome: Outcome) -> String {
     match outcome {
         Outcome::Exited(code) => format!("exit {code}"),
         Outcome::Signaled(signal) => format!("signal {signal}"),
+        Outcome::Unknown => "unknown".to_owned(),
     }
 }
 

@@ -62,6 +62,7 @@ pub fn run(
     Ok(match run.outcome {
         Outcome::Exited(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Outcome::Signaled(signal) => ExitCode::from(u8::try_from(128 + signal).unwrap_or(1)),
+        Outcome::Unknown => ExitCode::FAILURE,
     })
 }
 

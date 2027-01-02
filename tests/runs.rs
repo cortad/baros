@@ -1,7 +1,9 @@
 mod common;
 
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use common::*;
 
@@ -173,6 +175,90 @@ fn outputs_that_never_appear_are_named_in_the_warning() {
     let r = repo();
     let err = said(&r.root, &["run", "-o", "out", "-o", "logs", "--", "true"]);
     assert!(err.contains("none of the outputs out, logs exist"), "{err}");
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !done() {
+        assert!(Instant::now() < deadline, "gave up waiting for {what}");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_run_whose_baros_is_killed_is_recorded_and_its_command_stopped() {
+    let r = repo();
+    let pid_file = r.root.join("pid");
+    let mut baros = command(
+        &r.root,
+        &[
+            "run",
+            "-m",
+            "long",
+            "--",
+            "sh",
+            "-c",
+            "baros metric loss 0.5 && echo $$ > pid.tmp && mv pid.tmp pid && exec sleep 60",
+        ],
+    )
+    .spawn()
+    .unwrap();
+    wait_for("the command to start", || pid_file.exists());
+    assert_eq!(
+        ok(&r.root, &["runs"]),
+        "",
+        "a run still going is not listed"
+    );
+    baros.kill().unwrap();
+    baros.wait().unwrap();
+    let pid = fs::read_to_string(&pid_file).unwrap().trim().to_owned();
+    wait_for("the command to be stopped", || {
+        !Command::new("kill")
+            .args(["-0", &pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    });
+
+    let runs = ok(&r.root, &["runs"]);
+    assert!(
+        runs.lines().count() == 1 && runs.contains("unknown") && runs.ends_with("long\n"),
+        "{runs}"
+    );
+    let id = runs.split_whitespace().next().unwrap();
+    let show = ok(&r.root, &["show", id]);
+    assert!(
+        show.contains("Outcome: unknown") && show.contains("metric loss 0.5"),
+        "{show}"
+    );
+    assert_eq!(fs::read_dir(r.root.join(".baros/runs")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_sigterm_to_baros_reaches_the_command_and_is_recorded() {
+    let r = repo();
+    let mut baros = command(
+        &r.root,
+        &[
+            "run",
+            "--",
+            "sh",
+            "-c",
+            "echo started > started.tmp && mv started.tmp started && exec sleep 60",
+        ],
+    )
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+    wait_for("the command to start", || r.root.join("started").exists());
+    let sent = Command::new("kill")
+        .args(["-TERM", &baros.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    assert_eq!(baros.wait().unwrap().code(), Some(143));
+    assert!(ok(&r.root, &["runs"]).contains("signal 15"));
 }
 
 #[test]

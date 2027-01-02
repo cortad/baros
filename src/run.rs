@@ -1,3 +1,6 @@
+mod guard;
+mod pending;
+
 use std::ffi::CStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -6,6 +9,10 @@ use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use anyhow::{Context, Result, bail};
+
+use guard::Guard;
+use pending::Pending;
+pub use pending::recover;
 
 use crate::chunk;
 use crate::history::commit_snapshot;
@@ -29,7 +36,8 @@ pub struct Plan {
 
 /// Runs a command and records it: the version and the exact files it ran on, how it ended, the
 /// metrics it reported and, when asked, the files it produced. The record is written however the
-/// command ends, by exit code or by signal, because a failed run is a result too.
+/// command ends, by exit code or by signal, because a failed run is a result too. It is written
+/// as pending before the command starts, so a run whose baros is killed is recorded as well.
 pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     let Some((program, args)) = plan.command.split_first() else {
         bail!("nothing to run: put the command after --")
@@ -43,36 +51,6 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     let author = repo.signature()?;
     let version = repo.head_commit()?;
     let snapshot = write_tree(&repo.store, &worktree::current(repo)?)?;
-    let id = new_id()?;
-    let scratch = repo.common.join("runs").join(&id);
-    fs::create_dir_all(&scratch)?;
-    let metrics = scratch.join("metrics");
-    File::create(&metrics)?;
-
-    let started = now_ms();
-    let spawned = Command::new(program)
-        .args(args)
-        .env(RUN_ENV, &id)
-        .env(METRICS_ENV, &metrics)
-        .spawn();
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(e) => {
-            let _ = fs::remove_dir_all(&scratch);
-            return Err(e).with_context(|| format!("cannot start {program}"));
-        }
-    };
-    let forwarding = Forward::to(child.id() as i32);
-    let status = child.wait()?;
-    forwarding.child_ended();
-    let ended = now_ms();
-    let outcome = match (status.code(), status.signal()) {
-        (Some(code), _) => Outcome::Exited(code),
-        (None, Some(signal)) => Outcome::Signaled(signal),
-        (None, None) => Outcome::Exited(-1),
-    };
-
-    let (metrics, series) = read_metrics(repo, &metrics)?;
     let mut redacted = redact::redact(&plan.command, plan.params);
     let message = redacted.message(&message);
     if !redacted.masked.is_empty() {
@@ -81,38 +59,64 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
             redacted.masked.join(", ")
         ));
     }
-    let output = if plan.outputs.is_empty() {
-        None
-    } else {
-        note(format_args!("keeping the outputs of run {id}"));
-        keep_outputs(repo, version, &snapshot, &plan.outputs, &id, &message)
+    let started = now_ms();
+    let mut run = Run {
+        id: new_id()?,
+        version,
+        snapshot,
+        output: None,
+        author,
+        host: hostname(),
+        started,
+        ended: started,
+        outcome: Outcome::Unknown,
+        command: redacted.command,
+        params: redacted.params,
+        metrics: Vec::new(),
+        series: None,
+        message,
+    };
+    let pending = Pending::start(repo, &run)?;
+
+    let spawned = Command::new(program)
+        .args(args)
+        .env(RUN_ENV, &run.id)
+        .env(METRICS_ENV, pending.metrics())
+        .spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(e) => {
+            let _ = pending.finish();
+            return Err(e).with_context(|| format!("cannot start {program}"));
+        }
+    };
+    let guard = Guard::watch(child.id());
+    let forwarding = Forward::to(child.id() as i32);
+    let status = child.wait()?;
+    forwarding.child_ended();
+    guard.ended();
+    run.ended = now_ms();
+    run.outcome = match (status.code(), status.signal()) {
+        (Some(code), _) => Outcome::Exited(code),
+        (None, Some(signal)) => Outcome::Signaled(signal),
+        (None, None) => Outcome::Exited(-1),
+    };
+
+    (run.metrics, run.series) = read_metrics(repo, &pending.metrics())?;
+    if !plan.outputs.is_empty() {
+        note(format_args!("keeping the outputs of run {}", run.id));
+        run.output = keep_outputs(repo, &run, &plan.outputs)
             .inspect_err(|e| {
                 note(format_args!(
                     "warning: the run is recorded without its outputs: {e:#}"
                 ))
             })
-            .ok()
-    };
-    let run = Run {
-        id,
-        version,
-        snapshot,
-        output,
-        author,
-        host: hostname(),
-        started,
-        ended,
-        outcome,
-        command: redacted.command,
-        params: redacted.params,
-        metrics,
-        series,
-        message,
-    };
+            .ok();
+    }
     let record = repo.store.write(&run.encode())?;
     repo.write_ref(&format!("refs/runs/{}", run.id), &record)?;
     drop(forwarding);
-    fs::remove_dir_all(&scratch)?;
+    pending.finish()?;
     Ok(run)
 }
 
@@ -190,21 +194,14 @@ fn read_metrics(repo: &Repo, path: &std::path::Path) -> Result<Metrics> {
 
 /// Commits the run's snapshot with the requested outputs added, beside the branch: no branch
 /// moves, and the run points at the commit.
-fn keep_outputs(
-    repo: &Repo,
-    version: Option<Id>,
-    snapshot: &Id,
-    outputs: &[Spec],
-    id: &str,
-    message: &str,
-) -> Result<Id> {
-    let mut files = flatten(repo, snapshot)?;
+fn keep_outputs(repo: &Repo, run: &Run, outputs: &[Spec]) -> Result<Id> {
+    let mut files = flatten(repo, &run.snapshot)?;
     files.extend(worktree::stored(repo, outputs)?);
-    let summary = match message.lines().next() {
-        Some(first) if !first.is_empty() => format!("Outputs of run {id}: {first}"),
-        _ => format!("Outputs of run {id}"),
+    let summary = match run.message.lines().next() {
+        Some(first) if !first.is_empty() => format!("Outputs of run {}: {first}", run.id),
+        _ => format!("Outputs of run {}", run.id),
     };
-    commit_snapshot(repo, &files, version.into_iter().collect(), &summary)
+    commit_snapshot(repo, &files, run.version.into_iter().collect(), &summary)
 }
 
 /// Thirteen characters of Crockford-style base32 from 65 random bits, so that ids made at the
