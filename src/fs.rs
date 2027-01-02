@@ -189,6 +189,23 @@ fn start_writeback(file: &File) {
     let _ = file;
 }
 
+/// The bytes this user may still write to the filesystem that holds `dir`.
+pub fn free_space(dir: &Path) -> io::Result<u64> {
+    let dir = File::open(dir)?;
+    // SAFETY: statvfs is plain old data, which fstatvfs fills in; a zeroed one is valid.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: the descriptor stays open for the call and `stat` outlives it.
+    if unsafe { libc::fstatvfs(dir.as_raw_fd(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    #[allow(
+        clippy::useless_conversion,
+        reason = "the field types differ by platform"
+    )]
+    let (blocks, block_size) = (u64::from(stat.f_bavail), u64::from(stat.f_frsize));
+    Ok(blocks.saturating_mul(block_size))
+}
+
 fn fsync(file: &File) -> io::Result<()> {
     // SAFETY: the descriptor stays open for as long as `file` is borrowed.
     if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {

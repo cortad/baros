@@ -1,7 +1,7 @@
 mod common;
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use common::*;
 
@@ -414,4 +414,64 @@ fn pull_names_the_remotes_branch_as_git_does() {
     );
     assert!(fails(&ana, &["pull", "origin", "nothing"]).contains("no branch named nothing"));
     assert!(fails(&ana, &["pull", "origin", "../x"]).contains("not a valid name"));
+}
+
+/// Stores `bytes` in the directory remote at `shared` under their id, as any writer to it can.
+fn plant(shared: &Path, bytes: &[u8]) -> String {
+    let id = blake3::hash(bytes).to_hex().to_string();
+    let path = shared.join("objects").join(&id[..2]).join(&id[2..]);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+    id
+}
+
+/// Makes `shared` a remote whose main is one commit of a tree with `entries`, in tree lines.
+fn plant_main(shared: &Path, entries: &str) {
+    let tree = plant(shared, format!("tree\n{entries}").as_bytes());
+    let commit = plant(
+        shared,
+        format!("commit\ntree {tree}\nauthor Eve <eve@example.com> 0\n\nx\n").as_bytes(),
+    );
+    fs::create_dir_all(shared.join("refs/heads")).unwrap();
+    fs::write(shared.join("refs/heads/main"), format!("{commit}\n")).unwrap();
+    fs::write(shared.join("baros"), "baros remote 1\n").unwrap();
+}
+
+#[test]
+fn a_list_that_repeats_one_chunk_past_any_real_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    let chunk = plant(&shared, b"A");
+    let list = format!("list\n{}", format!("{chunk} 1\n").repeat(65_537));
+    let list = plant(&shared, list.as_bytes());
+    plant_main(&shared, &format!("- list {list} 65537 model.safetensors\n"));
+    let out = fails(
+        dir.path(),
+        &["clone", &shared.display().to_string(), "victim"],
+    );
+    assert!(out.contains("more than 65536 times"), "{out}");
+    assert!(!dir.path().join("victim").exists());
+}
+
+#[test]
+fn a_checkout_larger_than_the_free_space_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("shared");
+    let chunk = plant(&shared, b"A");
+    let list = plant(&shared, format!("list\n{chunk} 1\n{chunk} 1\n").as_bytes());
+    // The list does not add up to the size, so only a check made before any list is read
+    // refuses this with the sizes.
+    plant_main(
+        &shared,
+        &format!("- list {list} {} model.safetensors\n", 1u64 << 60),
+    );
+    let out = fails(
+        dir.path(),
+        &["clone", &shared.display().to_string(), "victim"],
+    );
+    assert!(
+        out.contains("writes 1024 PiB") && out.contains("free"),
+        "{out}"
+    );
+    assert!(!dir.path().join("victim").exists());
 }

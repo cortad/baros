@@ -10,10 +10,10 @@ use super::hash;
 use super::scan::refuse_links;
 use super::status::{Status, status};
 use crate::chunk;
-use crate::fs::temp_file;
+use crate::fs::{free_space, temp_file};
 use crate::index::{Entry, Index, Stat, is_exec};
 use crate::object::{FileRef, Kind};
-use crate::output::clean;
+use crate::output::{clean, size};
 use crate::pool;
 use crate::repo::{Head, Repo};
 use crate::snapshot::{Leaf, Snapshot};
@@ -92,6 +92,7 @@ pub fn checkout(
     let way = in_the_way(repo, &writes, &current, &removals, local)?;
     let kept: HashSet<&str> = way.kept.iter().map(|(path, _)| path.as_str()).collect();
     writes.retain(|(path, _)| !kept.contains(path.as_str()));
+    check_space(repo, &writes)?;
     for path in removals
         .iter()
         .copied()
@@ -187,6 +188,24 @@ fn as_seen(repo: &Repo, status: &Status, path: &str) -> Result<bool> {
         Err(e) => return Err(e).with_context(|| format!("cannot read {path}")),
     };
     Ok(now.as_ref() == status.seen.get(path))
+}
+
+/// Refuses a checkout whose files add up to more than the disk has free, before anything is
+/// removed or written. Each file is written in full beside the one it replaces, so none of the
+/// space the old versions hold counts.
+fn check_space(repo: &Repo, writes: &[(&String, &Leaf)]) -> Result<()> {
+    let need = writes
+        .iter()
+        .fold(0u64, |sum, (_, leaf)| sum.saturating_add(leaf.content.size));
+    let free = free_space(&repo.root).context("cannot tell how much space the disk has free")?;
+    if need > free {
+        bail!(
+            "this checkout writes {} and the disk has {} free; make room, then run it again",
+            size(need),
+            size(free)
+        );
+    }
+    Ok(())
 }
 
 /// What stands where the target puts its files.
