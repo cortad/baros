@@ -327,6 +327,12 @@ its own command-line arguments or configuration.
 
 - The starting commit and a snapshot of all tracked files, including uncommitted changes.
 - The command line, message, parameters and metrics.
+- What the command printed, as the run's log: `baros show <run> --log`
+  prints it. Where baros's output is a terminal, the command gets one
+  too, so progress bars and colours work as before.
+- The environment variables that set devices, distribution and the
+  Python environment, such as `CUDA_VISIBLE_DEVICES`. See
+  [Run logs and environment](#run-logs-and-environment).
 - The author's name and email address, and the host name.
 - The start and end times, and the exit code or signal.
 - A commit containing the outputs named with `-o`, if any were kept.
@@ -1063,7 +1069,9 @@ outputs it kept.
 | Outputs kept with `-o` | Yes |
 | Contents of uncommitted edits | No |
 | Names, sizes and hashes of edited files | Yes |
-| Environment variables inherited by the command | No |
+| The command's output (the run's log) | Yes, with token shapes masked |
+| Device, distribution and Python environment variables listed in [Run logs and environment](#run-logs-and-environment) | Yes, with credentials masked |
+| Other environment variables inherited by the command | No |
 
 ### Uncommitted edits
 
@@ -1235,7 +1243,24 @@ masked in the record: --hf-token, param api_key
 
 A secret with neither a name nor a known shape, such as a bare
 password argument, is kept as given. Pass such secrets through
-the environment, which the record leaves out.
+the environment: the record keeps only the variables listed below.
+
+#### Run logs and environment
+
+The log holds everything the command wrote to its output and error.
+baros masks values with the form of a known access token, line by
+line, and prints `masked in the log:` when it did. Anything else the
+command prints, a password included, is kept, so don't print secrets.
+
+The record keeps the environment variables whose names start with
+`CUDA_`, `CUBLAS_`, `NCCL_`, `OMP_`, `MKL_`, `PYTORCH_`, `TORCH_`,
+`HF_`, `TRANSFORMERS_`, `TOKENIZERS_`, `XLA_`, `JAX_`, `TF_` or
+`SLURM_`, and `PYTHONHASHSEED`, `PYTHONPATH`, `VIRTUAL_ENV`,
+`CONDA_DEFAULT_ENV`, `CONDA_PREFIX`, `WORLD_SIZE`, `RANK`,
+`LOCAL_RANK`, `LOCAL_WORLD_SIZE`, `MASTER_ADDR` and `MASTER_PORT`.
+A name that marks a credential, such as `HF_TOKEN`, is kept with the
+value `***`, and URL passwords and token shapes in the others are
+masked.
 
 ## How it works
 

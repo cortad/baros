@@ -5,8 +5,8 @@ use std::fmt::Write;
 use anyhow::{Context, Result, bail};
 
 use super::{
-    FileRef, Signature, canonical, check_metric_name, check_run_id, check_text, parse_file_ref,
-    parse_id, split_message,
+    FileRef, Signature, canonical, check_env_name, check_metric_name, check_run_id, check_text,
+    parse_file_ref, parse_id, split_message,
 };
 use crate::id::Id;
 
@@ -41,10 +41,14 @@ pub struct Run {
     pub outcome: Outcome,
     pub command: Vec<String>,
     pub params: Vec<(String, String)>,
+    /// The environment variables recorded, sorted by name, with credentials masked.
+    pub environment: Vec<(String, String)>,
     /// The last value reported for each metric, in the order metrics first appeared.
     pub metrics: Vec<(String, f64)>,
     /// Every value reported, as `step<TAB>name<TAB>value` lines.
     pub series: Option<FileRef>,
+    /// What the command wrote to its standard output and error, as it arrived.
+    pub log: Option<FileRef>,
     pub message: String,
 }
 
@@ -88,11 +92,17 @@ impl Run {
         for (key, value) in &self.params {
             writeln!(out, "param {key} {value}").unwrap();
         }
+        for (name, value) in &self.environment {
+            writeln!(out, "env {name} {value}").unwrap();
+        }
         for (name, value) in &self.metrics {
             writeln!(out, "metric {name} {value}").unwrap();
         }
         if let Some(s) = &self.series {
             writeln!(out, "series {} {} {}", s.kind.as_str(), s.id, s.size).unwrap();
+        }
+        if let Some(log) = &self.log {
+            writeln!(out, "log {} {} {}", log.kind.as_str(), log.id, log.size).unwrap();
         }
         writeln!(out, "\n{}", self.message).unwrap();
         out.into_bytes()
@@ -101,9 +111,9 @@ impl Run {
     pub fn decode(bytes: &[u8]) -> Result<Run> {
         let (headers, message) = split_message(bytes, "run")?;
         let (mut id, mut snapshot, mut author, mut outcome) = (None, None, None, None);
-        let (mut version, mut output, mut series) = (None, None, None);
+        let (mut version, mut output, mut series, mut log) = (None, None, None, None);
         let (mut host, mut started, mut ended, mut command) = (String::new(), 0, 0, Vec::new());
-        let (mut params, mut metrics) = (Vec::new(), Vec::new());
+        let (mut params, mut environment, mut metrics) = (Vec::new(), Vec::new(), Vec::new());
         for (key, value) in headers {
             match key {
                 "id" => {
@@ -131,12 +141,19 @@ impl Run {
                     check_text(v, false)?;
                     params.push((k.to_owned(), v.to_owned()));
                 }
+                "env" => {
+                    let (name, v) = value.split_once(' ').unwrap_or((value, ""));
+                    check_env_name(name)?;
+                    check_text(v, false)?;
+                    environment.push((name.to_owned(), v.to_owned()));
+                }
                 "metric" => {
                     let (name, v) = value.split_once(' ').context("malformed metric")?;
                     check_metric_name(name)?;
                     metrics.push((name.to_owned(), v.parse()?));
                 }
                 "series" => series = Some(parse_file_ref(value)?),
+                "log" => log = Some(parse_file_ref(value)?),
                 _ => bail!("unknown run field {key:?}"),
             }
         }
@@ -153,8 +170,10 @@ impl Run {
             outcome: outcome.context("run has no outcome")?,
             command,
             params,
+            environment,
             metrics,
             series,
+            log,
             message,
         };
         canonical(bytes, run, Run::encode, "run")
@@ -186,11 +205,20 @@ mod tests {
                 "two words".into(),
             ],
             params: vec![("lr".into(), "3e-4".into())],
+            environment: vec![
+                ("CUDA_VISIBLE_DEVICES".into(), "0,1".into()),
+                ("HF_HOME".into(), String::new()),
+            ],
             metrics: vec![("loss".into(), 0.371), ("eval/acc".into(), f64::NAN)],
             series: Some(FileRef {
                 kind: Kind::Blob,
                 id: Id::of(b"series"),
                 size: 42,
+            }),
+            log: Some(FileRef {
+                kind: Kind::List,
+                id: Id::of(b"log"),
+                size: 9000,
             }),
             message: "Does a longer warmup remove the early spikes?".into(),
         };
@@ -200,5 +228,10 @@ mod tests {
         assert_eq!(decoded.command, run.command);
         assert_eq!(decoded.outcome, run.outcome);
         assert_eq!(decoded.param("lr"), Some("3e-4"));
+        assert_eq!(decoded.environment, run.environment);
+        assert_eq!(decoded.log, run.log);
+        let mut bad = run.clone();
+        bad.environment = vec![("A-B".into(), "x".into())];
+        assert!(Run::decode(&bad.encode()).is_err());
     }
 }

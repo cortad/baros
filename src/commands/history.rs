@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use crate::compare::{all_runs, describe};
 use crate::history::{chunks, first_parents, shared};
@@ -9,6 +9,7 @@ use crate::object::{Commit, Kind};
 use crate::output::{bold, clean, date, dim, duration, green, metrics, number, red, size, yellow};
 use crate::remote;
 use crate::repo::{Head, Repo};
+use crate::run;
 use crate::snapshot::{Snapshot, flatten};
 use crate::worktree::{self, Change, Lists};
 
@@ -137,10 +138,15 @@ fn print_commit(id: &Id, commit: &Commit, decor: &str) {
     }
 }
 
-pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
+pub fn show(repo: &Repo, target: Option<&str>, log: bool) -> Result<()> {
     let target = target.unwrap_or("HEAD");
     let runs = all_runs(repo)?;
-    if let Some(run) = runs.iter().find(|r| r.id == target) {
+    let run = runs.iter().find(|r| r.id == target);
+    if log {
+        let run = run.with_context(|| format!("--log takes a run, and {target} is not one"))?;
+        return run::log::print(repo, run);
+    }
+    if let Some(run) = run {
         println!("{}", bold(&format!("run {}", run.id)));
         if let Some(version) = run.version {
             println!("Version: {}", version.short());
@@ -156,6 +162,9 @@ pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
         );
         println!("Outcome: {}", describe(run.outcome));
         println!("Command: {}", clean(&run.command.join(" ")));
+        if let Some(log) = run.log {
+            println!("Log:     {} (baros show {} --log)", size(log.size), run.id);
+        }
         if !run.message.is_empty() {
             println!();
             for line in run.message.lines() {
@@ -164,6 +173,9 @@ pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
         }
         for (key, value) in &run.params {
             println!("{} {key} = {value}", dim("param "));
+        }
+        for (name, value) in &run.environment {
+            println!("{} {name}={value}", dim("env   "));
         }
         for (name, value) in &run.metrics {
             println!("{} {name} {}", dim("metric"), number(*value));
