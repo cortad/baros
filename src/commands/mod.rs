@@ -43,8 +43,19 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             rev,
             max_count,
             oneline,
+            first_parent,
             paths,
-        } => history::log(&open()?, &cwd, rev.as_deref(), max_count, oneline, &paths)?,
+        } => history::log(
+            &open()?,
+            &cwd,
+            history::LogOptions {
+                rev: rev.as_deref(),
+                max: max_count,
+                oneline,
+                first_parent,
+                paths: &paths,
+            },
+        )?,
         Command::Show { target } => history::show(&open()?, target.as_deref())?,
         Command::Diff { from, to } => history::diff(&open()?, from.as_deref(), to.as_deref())?,
         Command::Branch {

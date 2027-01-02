@@ -1,4 +1,5 @@
-use std::collections::{HashSet, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 use anyhow::{Result, bail};
 
@@ -51,16 +52,65 @@ pub fn commit_snapshot(
     repo.store.write(&commit.encode())
 }
 
-/// Commits from `start` back along first parents, newest first.
-pub fn first_parents(repo: &Repo, start: Id) -> impl Iterator<Item = Result<(Id, Commit)>> + '_ {
-    let mut next = Some(start);
-    std::iter::from_fn(move || {
-        let id = next.take()?;
-        Some(repo.commit(&id).map(|commit| {
-            next = commit.parents.first().copied();
-            (id, commit)
-        }))
-    })
+/// The commits reachable from a start, each once, newest first by author time; of two with the
+/// same time, the one reached first. With `first_parent` only the first parent of each commit
+/// is followed: the branch's own line, without what merges brought in.
+pub struct Ancestors<'a> {
+    repo: &'a Repo,
+    first_parent: bool,
+    queue: BinaryHeap<(i64, Reverse<u64>, Id)>,
+    pending: HashMap<Id, Commit>,
+    seen: HashSet<Id>,
+    reached: u64,
+    failed: Option<anyhow::Error>,
+}
+
+impl<'a> Ancestors<'a> {
+    pub fn new(repo: &'a Repo, start: Id, first_parent: bool) -> Ancestors<'a> {
+        let mut walk = Ancestors {
+            repo,
+            first_parent,
+            queue: BinaryHeap::new(),
+            pending: HashMap::new(),
+            seen: HashSet::new(),
+            reached: 0,
+            failed: None,
+        };
+        walk.reach(start);
+        walk
+    }
+
+    fn reach(&mut self, id: Id) {
+        if !self.seen.insert(id) {
+            return;
+        }
+        match self.repo.commit(&id) {
+            Ok(commit) => {
+                self.queue
+                    .push((commit.author.time, Reverse(self.reached), id));
+                self.pending.insert(id, commit);
+                self.reached += 1;
+            }
+            Err(e) => self.failed = self.failed.take().or(Some(e)),
+        }
+    }
+}
+
+impl Iterator for Ancestors<'_> {
+    type Item = Result<(Id, Commit)>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(e) = self.failed.take() {
+            return Some(Err(e));
+        }
+        let (_, _, id) = self.queue.pop()?;
+        let commit = self.pending.remove(&id)?;
+        let followed = if self.first_parent { 1 } else { usize::MAX };
+        for &parent in commit.parents.iter().take(followed) {
+            self.reach(parent);
+        }
+        Some(Ok((id, commit)))
+    }
 }
 
 /// Every commit reachable from `tips` that is stored here. A fetch brings the whole history of
