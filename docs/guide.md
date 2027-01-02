@@ -330,6 +330,7 @@ its own command-line arguments or configuration.
 - The author's name and email address, and the host name.
 - The start and end times, and the exit code or signal.
 - A commit containing the outputs named with `-o`, if any were kept.
+- The W&B or MLflow run it is [linked to](#linking-a-run-to-wb-or-mlflow), if any.
 
 The output commit leaves the current branch where it was. You can
 write to the same directory on every run and recover the outputs
@@ -641,8 +642,65 @@ report_metric("eval/loss", validation_loss, step)
 The environment check lets the same script run outside baros.
 
 W&B and MLflow continue to receive whatever your script sends them.
-baros has no built-in integration with either tracker and doesn't
-import their metrics.
+baros doesn't import their metrics.
+
+#### Linking a run to W&B or MLflow
+
+`--wandb` and `--mlflow` link the baros run to a run in the tracker.
+
+```sh
+baros run --wandb team/gpt-small -m "Baseline" -o checkpoints -- python train.py
+baros run --mlflow gpt-small -m "Baseline" -o checkpoints -- python train.py
+```
+
+`--wandb entity/project` sets `WANDB_ENTITY`, `WANDB_PROJECT` and
+`WANDB_RUN_ID` for the command, so the script's `wandb.init()` logs
+to a W&B run with the same id as the baros run. Under a sweep agent,
+which sets `WANDB_RUN_ID` itself, baros uses the agent's id. Values
+passed to `wandb.init()` take precedence over the environment, so
+leave out `entity`, `project` and `id` there, or pass the same ones.
+
+`--mlflow <experiment>` opens an MLflow run in that experiment before
+the command starts and sets `MLFLOW_RUN_ID` and
+`MLFLOW_EXPERIMENT_ID`, so the script's `mlflow.start_run()` continues
+it, as under `mlflow run`. If the script calls
+`mlflow.set_experiment()`, name the same experiment. The tracking
+server comes from `MLFLOW_TRACKING_URI`, as it does for the script.
+
+The run records the tracker's run id and the address of its page,
+and `baros show <run>` prints them.
+
+```text
+W&B:     https://wandb.ai/team/gpt-small/runs/k3x9p2mq4wz7a
+MLflow:  https://mlflow.example.com/#/experiments/7/runs/0f3c9a7e5b2d4c1a8e6f0b3d7c9a2e41
+```
+
+The address leaves out any user name, password, query or fragment
+in `MLFLOW_TRACKING_URI` or `WANDB_BASE_URL`. An MLflow run on a
+local file store or on Databricks is recorded by id only.
+
+When the command ends and the run is recorded, baros sends the
+metrics reported to baros to the tracker run as `baros/<name>`,
+plotted against `baros/step`, and marks how the command ended. The
+prefix keeps them apart from what the script logs there itself. The
+W&B run gets the config value `baros/run`, and the MLflow run the tag
+`baros.run`, holding the baros run id.
+
+The tracker's own Python client does this. baros has no dependency
+on either tracker: it runs the `python3` on your PATH, isolated from
+the current directory and the `PYTHON*` variables, so activate the
+environment where `wandb` or `mlflow` is installed.
+
+- Without `wandb`, the link is still recorded, and baros warns that
+  the metrics were not sent.
+- `--mlflow` needs `mlflow` to open the run, so without it the
+  command does not start.
+- A tracker that fails after the command, for example because it is
+  offline, prints a warning with credentials masked. The run is
+  recorded and the exit code is the command's. There is no retry,
+  and no command yet that sends the metrics again.
+- If the command cannot start, baros marks the MLflow run it opened
+  as failed.
 
 ### Checkpoints
 

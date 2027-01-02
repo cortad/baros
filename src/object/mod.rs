@@ -10,9 +10,11 @@ use crate::chunk;
 use crate::id::Id;
 
 mod check;
+mod link;
 mod run;
 
 pub use check::{check_metric_name, check_name, check_run_id, check_text};
+pub use link::{Link, Tracker, check_tracker_name, check_url};
 pub use run::{Outcome, Run};
 
 /// The largest object baros writes, with room to spare: chunks stop at 4 MiB and a chunk list

@@ -2,6 +2,20 @@
 
 Notable changes to baros, newest first. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Upgrading
+
+- A run linked to W&B or MLflow has a `link` field that baros 0.3.0 and earlier cannot read. Once such a run is pushed, a fetch or clone with 0.3.0 from that remote fails, so upgrade every clone before anyone pushes one.
+
+### Added
+
+- `baros run --wandb <entity/project>` links the run to a W&B run. It sets `WANDB_ENTITY`, `WANDB_PROJECT` and `WANDB_RUN_ID` for the command, with the baros run's id, or the id a sweep agent already set.
+- `baros run --mlflow <experiment>` opens an MLflow run in that experiment before the command starts and sets `MLFLOW_RUN_ID` and `MLFLOW_EXPERIMENT_ID`, so the script's `mlflow.start_run()` continues it.
+- The run records the tracker run's id and page address, without any credentials from `MLFLOW_TRACKING_URI` or `WANDB_BASE_URL`, and `baros show` prints them.
+- When the command ends, the metrics reported to baros are sent to the tracker run as `baros/<name>` against `baros/step`, with how the command ended and the baros run id. This uses the tracker's own client through the `python3` on PATH; baros has no new dependencies. Without `wandb`, the link is recorded and a warning says the metrics were not sent. `--mlflow` refuses to start the command without `mlflow`. A tracker that fails prints a warning, and the run and its exit code are kept.
+- Measured on a Mac with this change on top of a47deba, release build, against stand-in clients that only write their calls to a file, median of 11: `baros run -- true` took 17.2 ms, 59.2 ms with `--wandb` and 100.2 ms with `--mlflow`. A run reporting 20,000 values took 60.7 ms, 237.1 ms with `--wandb` and 174.8 ms with `--mlflow`. Importing the real clients and reaching their servers adds to this and is not measured.
+
 ## 0.3.0
 
 ### Upgrading

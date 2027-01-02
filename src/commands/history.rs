@@ -156,6 +156,13 @@ pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
         );
         println!("Outcome: {}", describe(run.outcome));
         println!("Command: {}", clean(&run.command.join(" ")));
+        for link in &run.links {
+            let title = format!("{}:", link.tracker.title());
+            match &link.url {
+                Some(url) => println!("{title:<8} {url}"),
+                None => println!("{title:<8} run {}", link.id),
+            }
+        }
         if !run.message.is_empty() {
             println!();
             for line in run.message.lines() {

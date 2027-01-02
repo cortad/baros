@@ -9,7 +9,14 @@ use crate::output::{date, dim, duration, green, metrics, red};
 use crate::remote;
 use crate::repo::Repo;
 use crate::run::{self, Plan};
+use crate::tracker::{Project, Request};
 use crate::worktree;
+
+/// The trackers `baros run` names, as given on the command line.
+pub struct Trackers {
+    pub wandb: Option<String>,
+    pub mlflow: Option<String>,
+}
 
 pub fn run(
     repo: &Repo,
@@ -17,6 +24,7 @@ pub fn run(
     message: String,
     params: &[String],
     outputs: &[String],
+    trackers: Trackers,
     command: Vec<String>,
 ) -> Result<ExitCode> {
     let params = params
@@ -29,6 +37,10 @@ pub fn run(
         })
         .collect::<Result<_>>()?;
     let outputs = worktree::specs(repo, cwd, outputs)?;
+    let trackers = Request {
+        wandb: trackers.wandb.as_deref().map(Project::parse).transpose()?,
+        mlflow: trackers.mlflow,
+    };
     let run = run::run(
         repo,
         Plan {
@@ -36,6 +48,7 @@ pub fn run(
             params,
             outputs,
             command,
+            trackers,
         },
     )?;
 

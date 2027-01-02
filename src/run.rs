@@ -2,6 +2,7 @@ use std::ffi::CStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -10,11 +11,12 @@ use anyhow::{Context, Result, bail};
 use crate::chunk;
 use crate::history::commit_snapshot;
 use crate::id::Id;
-use crate::object::{FileRef, Outcome, Run, check_metric_name, check_text};
+use crate::object::{FileRef, Link, Outcome, Run, Tracker, check_metric_name, check_text};
 use crate::output::count;
 use crate::redact;
 use crate::repo::{Repo, now_ms};
 use crate::snapshot::{flatten, write_tree};
+use crate::tracker::{self, Ending, Request};
 use crate::worktree::{self, Spec};
 
 pub const RUN_ENV: &str = "BAROS_RUN";
@@ -25,6 +27,7 @@ pub struct Plan {
     pub params: Vec<(String, String)>,
     pub outputs: Vec<Spec>,
     pub command: Vec<String>,
+    pub trackers: Request,
 }
 
 /// Runs a command and records it: the version and the exact files it ran on, how it ended, the
@@ -44,6 +47,7 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
     let version = repo.head_commit()?;
     let snapshot = write_tree(&repo.store, &worktree::current(repo)?)?;
     let id = new_id()?;
+    let linked = tracker::start(&plan.trackers, &id)?;
     let scratch = repo.common.join("runs").join(&id);
     fs::create_dir_all(&scratch)?;
     let metrics = scratch.join("metrics");
@@ -54,10 +58,12 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
         .args(args)
         .env(RUN_ENV, &id)
         .env(METRICS_ENV, &metrics)
+        .envs(linked.env.iter().map(|(name, value)| (name, value)))
         .spawn();
     let mut child = match spawned {
         Ok(child) => child,
         Err(e) => {
+            abandon(&scratch, &linked.links, &id);
             let _ = fs::remove_dir_all(&scratch);
             return Err(e).with_context(|| format!("cannot start {program}"));
         }
@@ -72,7 +78,7 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
         (None, None) => Outcome::Exited(-1),
     };
 
-    let (metrics, series) = read_metrics(repo, &metrics)?;
+    let (metrics, series, series_text) = read_metrics(repo, &metrics)?;
     let mut redacted = redact::redact(&plan.command, plan.params);
     let message = redacted.message(&message);
     if !redacted.masked.is_empty() {
@@ -107,13 +113,60 @@ pub fn run(repo: &Repo, plan: Plan) -> Result<Run> {
         params: redacted.params,
         metrics,
         series,
+        links: linked.links,
         message,
     };
     let record = repo.store.write(&run.encode())?;
     repo.write_ref(&format!("refs/runs/{}", run.id), &record)?;
+    send_to_trackers(&run, &scratch, &series_text);
     drop(forwarding);
     fs::remove_dir_all(&scratch)?;
     Ok(run)
+}
+
+/// Sends the linked tracker runs the metrics and how the run ended. The record is written by
+/// then, so nothing here changes it or the exit code; what goes wrong is a warning.
+fn send_to_trackers(run: &Run, scratch: &Path, series: &str) {
+    if run.links.is_empty() {
+        return;
+    }
+    let path = scratch.join("series");
+    if let Err(e) = fs::write(&path, series) {
+        note(format_args!(
+            "warning: the trackers did not get the metrics: {e}"
+        ));
+        return;
+    }
+    let ending = Ending {
+        run: &run.id,
+        outcome: run.outcome,
+        ended: run.ended,
+        series: &path,
+    };
+    for said in tracker::finish(&run.links, &ending) {
+        note(format_args!("{said}"));
+    }
+}
+
+/// Closes the MLflow run opened for a command that could not start, so that it does not stay
+/// running there. A W&B run only exists once something is sent to it, so it is left alone.
+fn abandon(scratch: &Path, links: &[Link], run: &str) {
+    let opened: Vec<Link> = links
+        .iter()
+        .filter(|link| link.tracker == Tracker::Mlflow)
+        .cloned()
+        .collect();
+    let series = scratch.join("series");
+    if opened.is_empty() || fs::write(&series, "").is_err() {
+        return;
+    }
+    let ending = Ending {
+        run,
+        outcome: Outcome::Exited(127),
+        ended: now_ms(),
+        series: &series,
+    };
+    tracker::finish(&opened, &ending);
 }
 
 /// Appends one value to the metrics of the run this process belongs to.
@@ -133,12 +186,12 @@ pub fn metric(name: &str, value: f64, step: Option<u64>) -> Result<()> {
     Ok(())
 }
 
-type Metrics = (Vec<(String, f64)>, Option<FileRef>);
+type Metrics = (Vec<(String, f64)>, Option<FileRef>, String);
 
 /// Reads what the run reported: `name value [step]` lines, as `baros metric` writes them and as
 /// any program can append them to `$BAROS_METRICS`. Returns the last value of each metric and
-/// the full series, stored as `step<TAB>name<TAB>value` lines.
-fn read_metrics(repo: &Repo, path: &std::path::Path) -> Result<Metrics> {
+/// the full series, stored as `step<TAB>name<TAB>value` lines, and those lines.
+fn read_metrics(repo: &Repo, path: &Path) -> Result<Metrics> {
     let bytes = fs::read(path)?;
     let text = String::from_utf8_lossy(&bytes);
     let mut last: Vec<(String, f64)> = Vec::new();
@@ -182,10 +235,10 @@ fn read_metrics(repo: &Repo, path: &std::path::Path) -> Result<Metrics> {
         ));
     }
     if series.is_empty() {
-        return Ok((last, None));
+        return Ok((last, None, series));
     }
     let stored = chunk::digest(series.as_bytes(), |id, bytes| repo.store.insert(id, bytes))?;
-    Ok((last, Some(stored)))
+    Ok((last, Some(stored), series))
 }
 
 /// Commits the run's snapshot with the requested outputs added, beside the branch: no branch
