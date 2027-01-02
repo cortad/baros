@@ -3,6 +3,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use crate::compare::{all_runs, describe};
+use crate::edits::uncommitted;
 use crate::history::{chunks, first_parents, shared};
 use crate::id::Id;
 use crate::object::{Commit, Kind};
@@ -137,6 +138,17 @@ fn print_commit(id: &Id, commit: &Commit, decor: &str) {
     }
 }
 
+const EDITS_SHOWN: usize = 10;
+
+/// The first `max` of `paths` joined with commas, and how many more there are.
+fn listed(paths: &[String], max: usize) -> String {
+    let shown = paths[..paths.len().min(max)].join(", ");
+    match paths.len().saturating_sub(max) {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
 pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
     let target = target.unwrap_or("HEAD");
     let runs = all_runs(repo)?;
@@ -144,6 +156,13 @@ pub fn show(repo: &Repo, target: Option<&str>) -> Result<()> {
         println!("{}", bold(&format!("run {}", run.id)));
         if let Some(version) = run.version {
             println!("Version: {}", version.short());
+        }
+        let edited = uncommitted(repo, run)?;
+        if !edited.is_empty() {
+            println!(
+                "Edits:   uncommitted changes to {}",
+                clean(&listed(&edited, EDITS_SHOWN))
+            );
         }
         if let Some(output) = run.output {
             println!("Outputs: {}", output.short());

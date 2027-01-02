@@ -130,6 +130,42 @@ fn checking_out_a_run_gives_back_the_files_it_ran_on() {
 }
 
 #[test]
+fn runs_and_show_mark_a_run_on_uncommitted_edits() {
+    let r = repo();
+    fs::write(r.root.join("train.py"), "lr = 1\n").unwrap();
+    fs::write(r.root.join("notes.txt"), "n\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "One"]);
+    let head = ok(&r.root, &["log", "--oneline"])
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+    ok(&r.root, &["run", "-m", "clean", "--", "true"]);
+    fs::write(r.root.join("train.py"), "lr = 2\n").unwrap();
+    fs::remove_file(r.root.join("notes.txt")).unwrap();
+    ok(&r.root, &["run", "-m", "edited", "--", "true"]);
+
+    let runs = ok(&r.root, &["runs"]);
+    let lines: Vec<&str> = runs.lines().collect();
+    assert!(
+        lines[0].ends_with("edited") && lines[0].contains(&format!("  {head}+  ")),
+        "{runs}"
+    );
+    assert!(
+        lines[1].ends_with("clean") && lines[1].contains(&format!("  {head}   ")),
+        "{runs}"
+    );
+    let id = |line: &str| line.split_whitespace().next().unwrap().to_owned();
+    let edited = ok(&r.root, &["show", &id(lines[0])]);
+    assert!(
+        edited.contains("Edits:   uncommitted changes to notes.txt, train.py\n"),
+        "{edited}"
+    );
+    assert!(!ok(&r.root, &["show", &id(lines[1])]).contains("Edits:"));
+}
+
+#[test]
 fn a_token_in_the_message_is_masked_in_the_run_and_its_outputs() {
     let r = repo();
     let token = format!("hf_{}", "a".repeat(34));

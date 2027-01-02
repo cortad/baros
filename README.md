@@ -51,11 +51,15 @@ baros commit -m "First model"
 baros run -o checkpoints -- python train.py
 ```
 
-Change your script and run it again. Even if you never commit the
-change, baros remembers which version produced which checkpoint.
+Change your script and run it again without committing. `baros runs`
+lists both runs with the version each started from. A `+` after the
+version marks the run that used your uncommitted change, and
+`baros show <run>` names the changed files. `baros checkout <run>`
+restores that run's files and checkpoints.
 
 ```sh
 baros runs
+baros show <run>
 ```
 
 One Rust executable. No server to run. [Platforms and checksums](docs/guide.md#installation).

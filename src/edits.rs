@@ -13,6 +13,7 @@ use crate::object::Run;
 use crate::output::clean;
 use crate::repo::Repo;
 use crate::snapshot::{Leaf, Snapshot, find, flatten};
+use crate::worktree::changes;
 
 /// The files of `run`'s snapshot whose content its version does not hold at the same path,
 /// less those whose content its outputs hold, since kept outputs are shared as they are.
@@ -32,6 +33,33 @@ pub fn edits(repo: &Repo, run: &Run) -> Result<Snapshot> {
         .filter(|(_, leaf)| !outputs.contains(&leaf.content.id))
         .map(|(path, leaf)| (path.clone(), *leaf))
         .collect())
+}
+
+/// Whether `run` started on files its version does not hold as they are: changes, staged or
+/// not, that were never committed.
+pub fn ran_on_edits(repo: &Repo, run: &Run) -> Result<bool> {
+    match run.version {
+        Some(version) => Ok(repo.commit(&version)?.tree != run.snapshot),
+        None => Ok(false),
+    }
+}
+
+/// The paths `run` started on that differ from its version: added, changed or deleted without
+/// being committed.
+pub fn uncommitted(repo: &Repo, run: &Run) -> Result<Vec<String>> {
+    let Some(version) = run.version else {
+        return Ok(Vec::new());
+    };
+    let tree = repo.commit(&version)?.tree;
+    if tree == run.snapshot {
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<String> = changes(&flatten(repo, &tree)?, &flatten(repo, &run.snapshot)?)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    paths.sort();
+    Ok(paths)
 }
 
 fn changed<'a>(
