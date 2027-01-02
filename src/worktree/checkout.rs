@@ -362,7 +362,8 @@ pub fn write_file(
 
 /// Writes the chunks of a chunked file at their offsets on up to `workers` threads, each chunk
 /// checked against its hash as it is read. Workers take every n-th chunk, so the writes move
-/// through the file together.
+/// through the file together. The file is first extended to its size, which reads as zeros, so
+/// a chunk of zeros is not written and a sparse file stays sparse where the filesystem allows.
 fn write_chunks(repo: &Repo, content: &FileRef, file: &File, workers: usize) -> Result<()> {
     let list = repo.list(&content.id)?;
     let mut placed = Vec::with_capacity(list.chunks.len());
@@ -389,6 +390,9 @@ fn write_chunks(repo: &Repo, content: &FileRef, file: &File, workers: usize) -> 
             repo.store.read_into(&id, &mut buf)?;
             if buf.len() as u64 != len {
                 bail!("chunk {} is not the size its list gives", id.short());
+            }
+            if buf.iter().all(|&b| b == 0) {
+                continue;
             }
             file.write_all_at(&buf, at)?;
         }
