@@ -6,7 +6,8 @@ use crate::fs::TEMP_PREFIX;
 
 /// Text that ends up on terminals: control characters other than tabs, and line breaks where
 /// `multiline` allows them, are refused, since an escape sequence from another writer could
-/// rewrite the screen or set the clipboard.
+/// rewrite the screen or set the clipboard. So are the characters that reorder what follows
+/// them, and in a single line the invisible ones, which make one name read as another.
 pub fn check_text(text: &str, multiline: bool) -> Result<()> {
     if let Some(c) = text
         .chars()
@@ -14,7 +15,23 @@ pub fn check_text(text: &str, multiline: bool) -> Result<()> {
     {
         bail!("text holds the control character {c:?}");
     }
+    let hidden = |c: char| is_bidi_control(c) || (!multiline && is_invisible(c));
+    if let Some(c) = text.chars().find(|&c| hidden(c)) {
+        bail!("text holds the invisible character {c:?}");
+    }
     Ok(())
+}
+
+/// The explicit direction embeddings, overrides and isolates, which make text display in an
+/// order other than the one it is read in.
+pub fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Zero-width characters with no use in a name: the space, the word joiner and the byte order
+/// mark. The joiners and direction marks some scripts need are allowed.
+pub fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200b}' | '\u{2060}' | '\u{feff}')
 }
 
 /// A run id: lowercase letters and digits, as [`crate::run`] makes them.
@@ -50,7 +67,9 @@ pub fn check_name(name: &str) -> Result<()> {
         || name == ".."
         || name.starts_with(TEMP_PREFIX)
         || name.contains(['/', '\\'])
-        || name.chars().any(char::is_control)
+        || name
+            .chars()
+            .any(|c| c.is_control() || is_bidi_control(c) || is_invisible(c))
         || is_reserved(name);
     if bad {
         bail!("unsafe path component {name:?}");

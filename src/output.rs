@@ -1,6 +1,8 @@
 use std::io::IsTerminal;
 use std::sync::OnceLock;
 
+use crate::object::{is_bidi_control, is_invisible};
+
 fn color_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
@@ -39,12 +41,13 @@ pub fn bold(text: &str) -> String {
     paint("1", text)
 }
 
-/// `text` with every control character but tab shown as U+FFFD, for printing what a file name
-/// or a command line holds without letting it drive the terminal.
+/// `text` with every control character but tab, and every character that reorders or hides
+/// text, shown as U+FFFD, for printing what a file name or a command line holds without letting
+/// it drive the terminal or read as something else.
 pub fn clean(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_control() && c != '\t' {
+            if (c.is_control() && c != '\t') || is_bidi_control(c) || is_invisible(c) {
                 char::REPLACEMENT_CHARACTER
             } else {
                 c

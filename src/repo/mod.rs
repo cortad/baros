@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::fs::write_atomic_in;
 use crate::id::Id;
 use crate::lock::Lock;
-use crate::object::{Commit, List, Run, Signature, Tree, check_run_id};
+use crate::object::{Commit, List, Run, Signature, Tree, check_run_id, check_text};
 use crate::store::Store;
 
 pub const DIR: &str = ".baros";
@@ -210,9 +210,12 @@ impl Repo {
             .context("set your name with `baros config user.name \"Your Name\"`")?;
         if [&name, &email]
             .iter()
-            .any(|v| v.contains(['<', '>']) || v.chars().any(char::is_control))
+            .any(|v| v.contains(['<', '>']) || check_text(v, false).is_err())
         {
-            bail!("author names and emails cannot contain control characters or angle brackets");
+            bail!(
+                "author names and emails cannot contain angle brackets, control characters or \
+                 invisible characters"
+            );
         }
         if from_login {
             note_login_author(&name);
