@@ -414,6 +414,11 @@ $ baros compare <baseline> <trial>
 `compare` accepts two or more runs or revisions. It uses the first
 as the reference.
 
+For a revision, `compare` shows the newest run that produced it as
+outputs or ran on exactly its files, and names that run in the column
+heading, as in `main (run bjr7cc1xy55q0)`. A run on uncommitted edits
+doesn't count. With no such run, the run rows show `-`.
+
 For each run, it shows the version, message, author, host, duration,
 outcome and parameters. For each metric, it shows the value, the
 difference from the reference and the relative change.

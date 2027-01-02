@@ -202,6 +202,60 @@ fn a_reader_that_stops_early_does_not_cost_the_record() {
     assert_eq!(fs::read_dir(r.root.join(".baros/runs")).unwrap().count(), 0);
 }
 
+/// Bug hunt #9: `compare main R`, where R ran on uncommitted edits on top of main, showed R's
+/// message and metrics under main, with deltas of 0.
+#[test]
+fn a_version_is_compared_through_a_run_on_exactly_its_files() {
+    let r = repo();
+    fs::write(r.root.join("lr.txt"), "0.5\n").unwrap();
+    ok(&r.root, &["add", "."]);
+    ok(&r.root, &["commit", "-m", "Base"]);
+    let score = "echo \"acc $(cat lr.txt)\" >> \"$BAROS_METRICS\"";
+    let newest = || {
+        ok(&r.root, &["runs"])
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let row = |table: &str, name: &str| -> Vec<String> {
+        let line = table.lines().find(|l| l.trim_start().starts_with(name));
+        line.unwrap()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    };
+
+    fs::write(r.root.join("lr.txt"), "0.9\n").unwrap();
+    ok(&r.root, &["run", "-m", "edited", "--", "sh", "-c", score]);
+    let edited = newest();
+    let table = ok(&r.root, &["compare", "main", &edited]);
+    assert_eq!(
+        row(&table, "message"),
+        ["message", "-", "edited"],
+        "{table}"
+    );
+    assert_eq!(row(&table, "acc"), ["acc", "-", "0.9"], "{table}");
+
+    fs::write(r.root.join("lr.txt"), "0.5\n").unwrap();
+    ok(&r.root, &["run", "-m", "clean", "--", "sh", "-c", score]);
+    let clean = newest();
+    let table = ok(&r.root, &["compare", "main", &edited]);
+    assert!(
+        table
+            .lines()
+            .next()
+            .unwrap()
+            .contains(&format!("main (run {clean})")),
+        "{table}"
+    );
+    assert_eq!(
+        row(&table, "acc"),
+        ["acc", "0.5", "0.9", "+0.4", "(+80.0%)"],
+        "{table}"
+    );
+}
+
 #[test]
 fn runs_rank_by_a_metric() {
     let r = repo();

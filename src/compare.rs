@@ -30,7 +30,8 @@ pub fn describe(outcome: Outcome) -> String {
     }
 }
 
-/// One column of a comparison: a run, or a version with the latest run that produced or used it.
+/// One column of a comparison: a run, or a version with the latest run whose files were exactly
+/// the version's, which the label then names.
 pub struct Subject {
     pub label: String,
     pub run: Option<Run>,
@@ -56,17 +57,26 @@ pub fn subject(repo: &Repo, runs: &[Run], arg: &str) -> Result<Subject> {
     let commit = repo
         .resolve(arg)
         .with_context(|| format!("{arg} is neither a run nor a revision"))?;
+    let files = repo.commit(&commit)?.tree;
+    // A run on uncommitted edits says nothing about the version, so only one that ran on its
+    // files as committed, or produced it as outputs, stands for it.
     let run = runs
         .iter()
         .find(|r| r.output == Some(commit))
-        .or_else(|| runs.iter().find(|r| r.version == Some(commit)))
+        .or_else(|| {
+            runs.iter()
+                .find(|r| r.version == Some(commit) && r.snapshot == files)
+        })
         .cloned();
     let produced = run.as_ref().filter(|r| r.output == Some(commit));
     Ok(Subject {
-        label: arg.to_owned(),
+        label: match &run {
+            Some(run) => format!("{arg} (run {})", run.id),
+            None => arg.to_owned(),
+        },
         kept: kept(repo, produced)?,
         run,
-        files: repo.commit(&commit)?.tree,
+        files,
     })
 }
 
