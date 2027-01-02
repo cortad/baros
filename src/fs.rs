@@ -19,14 +19,19 @@ pub const TEMP_PREFIX: &str = ".baros-tmp-";
 /// once complete. Processes on different hosts may share a pid; `create_new` settles the tie.
 pub fn temp_file(dir: &Path) -> io::Result<(File, PathBuf)> {
     loop {
-        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = dir.join(format!("{TEMP_PREFIX}{}-{n}", process::id()));
+        let path = dir.join(temp_name());
         match File::create_new(&path) {
             Ok(file) => return Ok((file, path)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
     }
+}
+
+/// A temporary file name this process has not used before.
+pub fn temp_name() -> String {
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{TEMP_PREFIX}{}-{n}", process::id())
 }
 
 /// Every file below `root.join(prefix)`, as paths relative to `root` in sorted order, leaving out
@@ -179,7 +184,7 @@ impl Pending {
 
 /// Asks the kernel to start writing `file` to disk now, so the flush that follows finds most of
 /// it already there. Only Linux has the call; elsewhere the flush does all the waiting.
-fn start_writeback(file: &File) {
+pub fn start_writeback(file: &File) {
     #[cfg(target_os = "linux")]
     // SAFETY: the descriptor stays open for the call, which only schedules writeback.
     unsafe {

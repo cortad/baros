@@ -1,3 +1,4 @@
+mod confined;
 mod dir;
 mod fetch;
 mod fill;

@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
 use common::*;
@@ -311,6 +312,55 @@ fn a_failed_clone_leaves_nothing_and_an_emptied_remote_is_filled_again() {
         fs::read(dir.path().join("cara/weights.bin")).unwrap(),
         fs::read(ana.join("weights.bin")).unwrap()
     );
+}
+
+const NO_LINKS: &str = "baros follows no links there";
+
+fn is_empty(dir: &std::path::Path) -> bool {
+    fs::read_dir(dir).unwrap().next().is_none()
+}
+
+#[test]
+fn push_follows_no_link_planted_in_a_directory_remote() {
+    let (dir, ana, _bo, shared) = remote_pair();
+    let victim = dir.path().join("victim");
+    fs::create_dir(&victim).unwrap();
+    symlink(&victim, std::path::Path::new(&shared).join("refs/runs")).unwrap();
+    ok(&ana, &["run", "-m", "Quick test", "--", "true"]);
+    let out = fails(&ana, &["push"]);
+    assert!(out.contains(NO_LINKS), "{out}");
+    assert!(is_empty(&victim));
+}
+
+#[test]
+fn objects_and_the_lock_follow_no_link_in_a_directory_remote() {
+    let (dir, ana, _bo, _) = remote_pair();
+    let victim = dir.path().join("victim");
+    fs::create_dir(&victim).unwrap();
+    let planted = dir.path().join("planted");
+    ok(
+        &ana,
+        &["remote", "add", "planted", planted.to_str().unwrap()],
+    );
+    fs::create_dir(planted.join("objects")).unwrap();
+    let fanouts: Vec<PathBuf> = (0..=255)
+        .map(|n| planted.join(format!("objects/{n:02x}")))
+        .collect();
+    for fanout in &fanouts {
+        symlink(&victim, fanout).unwrap();
+    }
+    let out = fails(&ana, &["push", "planted"]);
+    assert!(out.contains(NO_LINKS), "{out}");
+    assert!(is_empty(&victim));
+
+    for fanout in &fanouts {
+        fs::remove_file(fanout).unwrap();
+    }
+    fs::remove_file(planted.join("lock")).unwrap();
+    symlink(victim.join("lock"), planted.join("lock")).unwrap();
+    let out = fails(&ana, &["push", "planted"]);
+    assert!(out.contains("cannot open"), "{out}");
+    assert!(is_empty(&victim));
 }
 
 #[test]
