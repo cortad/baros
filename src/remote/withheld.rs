@@ -149,12 +149,20 @@ fn reaching<'a>(repo: &Repo, roots: &'a [(Root, Id)], commit: &Id) -> Result<&'a
 /// `--with-edits` consents for one remote, and the edits of a run fetched without them can
 /// still be brought from the remote that has them.
 pub fn refuse_delete(repo: &Repo, run: &Run, deleting: &[String]) -> Result<()> {
+    match delete_blocker(repo, run, deleting)? {
+        Some(why) => bail!("{why}. Nothing was deleted"),
+        None => Ok(()),
+    }
+}
+
+/// Why [`refuse_delete`] refuses, or `None` when `run` can go.
+pub fn delete_blocker(repo: &Repo, run: &Run, deleting: &[String]) -> Result<Option<String>> {
     let Some(output) = run.output else {
-        return Ok(());
+        return Ok(None);
     };
     let files = edits(repo, run)?;
     if files.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let mut reaching = Vec::new();
     for (root, id) in local_roots(repo, deleting)? {
@@ -164,18 +172,18 @@ pub fn refuse_delete(repo: &Repo, run: &Run, deleting: &[String]) -> Result<()> 
     }
     let names: Vec<String> = reaching.iter().map(Root::name).collect();
     let (verb, them, while_here) = match &names[..] {
-        [] => return Ok(()),
+        [] => return Ok(None),
         [one] => ("reaches", one.clone(), format!("{one} is")),
         _ => ("reach", "them".to_owned(), "they are".to_owned()),
     };
     let releases: Vec<String> = reaching.iter().map(Root::release).collect();
-    bail!(
-        "{} {verb} the outputs of run {}, which hold its uncommitted edits to {}. The run is what keeps a push from sending those edits through {them}, so it stays while {while_here} here. First {}. Nothing was deleted",
+    Ok(Some(format!(
+        "{} {verb} the outputs of run {}, which hold its uncommitted edits to {}. The run is what keeps a push from sending those edits through {them}, so it stays while {while_here} here. First {}",
         names.join(", "),
         run.id,
         paths(&files),
         releases.join(" and ")
-    )
+    )))
 }
 
 /// Every branch and tag here, the versions of the runs not in `skip`, and the HEAD of every

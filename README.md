@@ -156,7 +156,7 @@ Saving a new version of a 1 GiB model after a small edit.
 | If you use | Where baros fits |
 |---|---|
 | **W&B or MLflow** | Keep your tracker. Wrap the training script in `baros run` to keep its exact inputs and outputs. [Report metrics](docs/guide.md#recording-metrics) to baros separately. |
-| **Training checkpoints** | Add `-o checkpoints` to keep the directory with each run. Go back to an earlier run by ID. |
+| **Training checkpoints** | Add `-o checkpoints` to keep the directory with each run. Go back to an earlier run by ID. Keep only the last runs and the best by a metric with `baros gc --keep-last 3 --keep-best loss`. [Retention](docs/guide.md#keeping-only-some-runs) |
 | **PyTorch DDP or Slurm** | Wrap the launcher in `baros run`. Record the job as one experiment and push to shared storage. |
 | **Rented GPUs** | Before releasing the machine, commit your changes and push, or review them and push with `baros push --with-edits <run>`. Fetch the results on your laptop and check out the model you want. |
 | **Growing datasets** | Commit new examples as they arrive. Versions share the unchanged parts of the data. |
@@ -170,7 +170,7 @@ Saving a new version of a 1 GiB model after a small edit.
 - **Training from scratch.** When every weight changes, chunk sharing offers little benefit.
 - **Experiment tracking.** baros records metrics and compares runs in the terminal. There are no metric charts, Python API or built-in W&B and MLflow integrations.
 - **Distributed training.** baros records the command you launch. It has no special knowledge of ranks or sharded checkpoints.
-- **Storage.** Checkout restores a whole version. There are no retention rules, garbage collection or Hugging Face Hub remotes and exports.
+- **Storage.** Checkout restores a whole version. `baros gc` deletes runs by a retention rule and frees what nothing reaches, here and on remotes; before running it on a remote, upgrade every machine that pushes there to 0.3.1. There are no Hugging Face Hub remotes or exports.
 - **Notebooks.** baros versions notebook files without a notebook-specific diff.
 - **Platforms.** Linux and macOS. No Windows build.
 

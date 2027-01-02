@@ -144,6 +144,9 @@ See [Deltas](#deltas), [What gets shared](#what-gets-shared) and the
 | Recover a run's outputs | `baros checkout <run>` |
 | Merge a run into the current branch | `baros merge <run>` |
 | Delete a local run | `baros runs -d <run>` |
+| See what keeping the last 3 runs and the best by loss frees | `baros gc --keep-last 3 --keep-best loss` |
+| Do it | `baros gc --keep-last 3 --keep-best loss --apply` |
+| Do it on a remote | `baros gc --remote origin --keep-last 3 --keep-best loss --apply` |
 | List remotes | `baros remote` |
 | Add a remote | `baros remote add origin /shared/experiments` |
 | Push to a remote | `baros push` |
@@ -468,6 +471,75 @@ stays on the remote. The next fetch brings it back.
 Runs that protect uncommitted edits have additional
 [deletion rules](#protecting-uncommitted-edits).
 
+Deleting a run removes its record, not its files. `baros gc` frees
+the space, and can delete runs by a retention rule first.
+
+### Keeping only some runs
+
+```console
+$ baros gc --keep-last 3 --keep-best loss
+would delete run 7hq2m0c4kx9te  2027-01-02 09:14 UTC  loss 0.412  Higher learning rate
+would delete run 3zv8d1w6npa2r  2027-01-02 08:51 UTC  loss 0.397  Baseline
+keeping run k3x9p2mq0b7fd: one of the last 3
+keeping run 0c2ngq5t9w1hs: one of the last 3, smallest loss
+keeping run m4t7y8e2r6pjd: one of the last 3
+would delete 812 objects (1.9 GiB of 2.6 GiB)
+nothing was deleted; run again with --apply to delete
+$ baros gc --keep-last 3 --keep-best loss --apply
+```
+
+gc shows what it would delete and deletes nothing without `--apply`.
+The rule applies to runs that kept outputs with `-o`:
+
+- `--keep-last <n>` keeps the newest n.
+- `--keep-best <metric>` keeps the one that reported the smallest
+  value, and `--keep-best=-<metric>` the largest. Repeat it to keep
+  the best by several metrics. A metric no run reported is an error.
+- Runs without outputs take little space and are always kept.
+- Without a rule, gc deletes no runs and only frees what nothing
+  reaches any more, such as the files of runs deleted with
+  `baros runs -d`.
+
+An object stays while a branch, tag, remote-tracking branch, run, or
+the HEAD or index of any working tree reaches it. A run whose outputs
+hold uncommitted edits that a branch or tag reaches is kept, for the
+reason [deleting it by hand](#protecting-uncommitted-edits) is
+refused, and gc says so.
+
+A checkpoint stored as a delta against a version that gc deletes is
+stored whole first, so every version that stays can still be read. gc
+reports how much that adds back.
+
+gc runs only while no other baros command uses the repository. A
+`baros run` holds the repository until its command ends, so gc stops
+after ten seconds with an error while any run is in progress, and
+commands started during a gc wait for it to finish.
+
+### Deleting runs on a remote
+
+```console
+$ baros gc --remote origin --keep-last 3 --keep-best loss --apply
+```
+
+This applies the rule to the runs on the remote, then deletes the
+objects no branch, tag or run left there reaches. Each run it
+deletes leaves a marker on the remote, so a push from a clone that
+still has the run does not send it back, and a fetch does not bring
+it in. Both say which of their runs were deleted on the remote;
+`baros runs -d` deletes them locally, and `baros gc` frees the space.
+
+While it deletes, gc holds a lease on the remote. A push refuses to
+start during it. A push that was already sending when it began waits
+for it to end, then sends again anything it removed. If a gc is
+stopped before it finishes, pushes refuse until
+`baros gc --remote origin --apply --take-over` takes its lease. Take
+over only a gc that is no longer running.
+
+baros 0.3.0 and earlier know neither the lease nor the markers. Their
+pushes send deleted runs back and can lose objects to a concurrent
+gc. Upgrade every machine that pushes to the remote before running gc
+there.
+
 ## Agents and sweeps
 
 Several people or agents can work in the same repository at once.
@@ -669,6 +741,9 @@ baros run -o checkpoints -o predictions -- python train.py
 baros stores identical chunks once. How much space this saves depends
 on the bytes shared between versions. A fine-tune with most layers
 frozen can reuse much of the base model.
+
+To keep only some runs' checkpoints, as `save_total_limit` does for
+one training job, see [keeping only some runs](#keeping-only-some-runs).
 
 ### PyTorch DDP
 
@@ -875,6 +950,7 @@ Use `remote add` and `remote remove` to change remotes.
 Push and fetch list keys. A push that fails after uploading deletes
 the objects it created that no ref it wrote points to, and
 `baros remote add` deletes the one its compatibility check creates.
+`baros gc --remote` needs `s3:DeleteObject` too.
 Without `s3:DeleteObject`, a failed push leaves what it sent in the
 bucket. In a bucket with versioning, a deleted object stays readable as
 a noncurrent version to anyone with `s3:GetObjectVersion` until a

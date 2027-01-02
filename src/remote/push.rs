@@ -8,7 +8,7 @@ use super::sent::Sent;
 use super::withheld::{
     Root, left_out, published_edits, refuse_reached, sent_edits, shared_runs, stayed_elsewhere,
 };
-use super::{Remote, missing_hint, named, open, url};
+use super::{Remote, deleted, lease, missing_hint, named, open, url};
 use crate::history::{is_ancestor, reachable};
 use crate::id::Id;
 use crate::object::Run;
@@ -36,6 +36,10 @@ pub struct Pushed {
     /// The command that repeats this push: the remote it went to, and the branch when one was
     /// named, so a hint to add `--with-edits` sends the edits where this push went.
     pub again: String,
+    /// Runs here that were deleted on the remote, which a push does not send back.
+    pub withdrawn: Vec<String>,
+    /// Objects this push sent again after a gc that started during it removed them.
+    pub restored: usize,
 }
 
 /// Sends a branch, with every run and tag the remote lacks. Objects go first and refs last, so
@@ -54,6 +58,7 @@ pub fn push(
     let name = named(repo, remote_name)?;
     let location = url(repo, &name)?;
     let remote = open(&location, missing_hint(&location))?;
+    let before = lease::before_push(remote.as_ref(), &name)?;
     let again = match branch {
         Some(branch) => format!("baros push {name} {branch}"),
         None => format!("baros push {name}"),
@@ -96,12 +101,19 @@ pub fn push(
 
     let remote_runs: HashSet<String> = names(remote.list("refs/runs/")?, "refs/runs/");
     let remote_tags: HashSet<String> = names(remote.list("refs/tags/")?, "refs/tags/");
-    let runs: Vec<(String, Id)> = repo
+    let gone = deleted::runs(remote.as_ref())?;
+    let mut runs: Vec<(String, Id)> = repo
         .refs("refs/runs")?
         .into_iter()
         .map(|(full, id)| (full.trim_start_matches("refs/runs/").to_owned(), id))
         .filter(|(run, _)| !remote_runs.contains(run))
         .collect();
+    let withdrawn: Vec<String> = runs
+        .iter()
+        .filter(|(run, _)| gone.contains(run))
+        .map(|(run, _)| run.clone())
+        .collect();
+    runs.retain(|(run, _)| !gone.contains(run));
     let tags: Vec<(String, Id)> = repo
         .refs("refs/tags")?
         .into_iter()
@@ -187,7 +199,12 @@ pub fn push(
             conflicts.push(tag.clone());
         }
     }
+    let restored = lease::after_push(remote.as_ref(), &name, before, || {
+        put_back(repo, remote.as_ref(), &send)
+    })?;
     Ok(Pushed {
+        restored,
+        withdrawn,
         objects: send.len(),
         bytes: sent.bytes,
         moved,
@@ -237,6 +254,24 @@ fn collect_runs(
             (!paths.is_empty()).then_some((run, paths))
         })
         .collect())
+}
+
+/// Sends again those of `sent` that the remote lacks, returning how many.
+fn put_back(repo: &Repo, remote: &dyn Remote, sent: &[Id]) -> Result<usize> {
+    let there = pool::map(TRANSFERS, sent, |id| remote.exists(&object_key(id)));
+    let mut lacking = Vec::new();
+    for (id, there) in sent.iter().zip(there) {
+        if !there? {
+            lacking.push(*id);
+        }
+    }
+    let put = pool::map(TRANSFERS, &lacking, |id| -> Result<bool> {
+        remote.put(&object_key(id), &repo.store.read(id)?)
+    });
+    for done in put {
+        done?;
+    }
+    Ok(lacking.len())
 }
 
 /// Makes sure the remote has the chunks in `absent`, which this repository never downloaded:

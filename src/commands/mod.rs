@@ -2,6 +2,7 @@ mod branches;
 mod config;
 mod experiments;
 mod files;
+mod gc;
 mod history;
 mod remotes;
 mod worktrees;
@@ -33,7 +34,11 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
         std::env::set_current_dir(dir).with_context(|| format!("cannot use {}", dir.display()))?;
     }
     let cwd = std::env::current_dir().context("cannot read the current directory")?;
-    let open = || Repo::discover(&cwd);
+    let open = || -> Result<Repo> {
+        let repo = Repo::discover(&cwd)?;
+        repo.hold_objects()?;
+        Ok(repo)
+    };
     match command {
         Command::Init { path } => files::init(&path.map_or_else(|| cwd.clone(), |p| cwd.join(p)))?,
         Command::Add { paths } => files::add(&open()?, &cwd, &paths)?,
@@ -84,6 +89,24 @@ pub fn dispatch(dir: Option<PathBuf>, command: Command) -> Result<ExitCode> {
             &delete,
         )?,
         Command::Compare { subjects } => experiments::compare(&open()?, &subjects)?,
+        Command::Gc {
+            keep_last,
+            keep_best,
+            remote,
+            apply,
+            take_over,
+        } => gc::gc(
+            &Repo::discover(&cwd)?,
+            gc::Options {
+                rule: crate::gc::Retention {
+                    last: keep_last,
+                    best: keep_best,
+                },
+                remote: remote.as_deref(),
+                apply,
+                take_over,
+            },
+        )?,
         Command::Merge { rev, prefer } => branches::merge(&open()?, &rev, prefer)?,
         Command::Worktree { action } => worktrees::worktree(&open()?, &cwd, action)?,
         Command::Remote { action } => remotes::remote(&open()?, &cwd, action)?,

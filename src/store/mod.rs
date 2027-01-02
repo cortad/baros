@@ -18,7 +18,7 @@ pub use previous::Previous;
 /// whose delta would take more is stored whole, so every version reads within this bound.
 pub const MAX_DECODES: u32 = 16;
 
-const DELTA_SUFFIX: &str = ".delta";
+pub const DELTA_SUFFIX: &str = ".delta";
 
 /// Immutable objects named by the BLAKE3 hash of their bytes, one file each, fanned out by the
 /// first byte of the hash. An object never changes once written, so writers need no lock: two
@@ -32,10 +32,19 @@ const DELTA_SUFFIX: &str = ".delta";
 ///
 /// The file a delta names as its base may be a version that was only ever added and never
 /// committed. Its objects hold up every delta made against it, so anything that walks or prunes
-/// the store must count the bases named in `.delta` files as reachable.
+/// the store must count the bases named in `.delta` files as reachable, or store whole the
+/// chunks whose bases it removes.
 pub struct Store {
     objects: PathBuf,
     pending: Pending,
+}
+
+/// A chunk's delta as the store keeps it: what it was made against, the length of the chunk it
+/// decodes to, and the size of the delta on disk.
+pub struct DeltaFile {
+    pub base: Base,
+    pub len: usize,
+    pub size: u64,
 }
 
 impl Store {
@@ -216,6 +225,47 @@ impl Store {
         }
         self.pending.push(path);
         Ok(())
+    }
+
+    /// What the delta `id` is kept as names, or `None` when `id` has no delta here.
+    pub fn delta_of(&self, id: &Id) -> Result<Option<DeltaFile>> {
+        let file = match File::open(self.delta_path(id)) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("cannot read object {id}")),
+        };
+        let size = file.metadata()?.len();
+        if size < delta::HEADER_LEN as u64 {
+            return Ok(None);
+        }
+        let mut head = Vec::with_capacity(delta::HEADER_LEN);
+        file.take(delta::HEADER_LEN as u64).read_to_end(&mut head)?;
+        let (base, len) =
+            delta::header(&head).with_context(|| format!("object {id} is corrupt"))?;
+        Ok(Some(DeltaFile { base, len, size }))
+    }
+
+    /// Stores whole a chunk kept as a delta, so that reading it needs neither the delta nor the
+    /// delta's base. Returns its length. [`Store::persist`] must come before either is removed.
+    pub fn store_whole(&self, id: &Id) -> Result<u64> {
+        let bytes = self.read(id)?;
+        let path = self.path(id);
+        if self.whole_len(id) != Some(bytes.len() as u64) {
+            write_atomic_in(&path, &bytes, false)
+                .with_context(|| format!("cannot write object {id}"))?;
+        }
+        self.pending.push(path);
+        Ok(bytes.len() as u64)
+    }
+
+    /// Removes the delta of `id`, once [`Store::store_whole`] has stored it whole and persisted.
+    pub fn remove_delta(&self, id: &Id) -> Result<()> {
+        match fs::remove_file(self.delta_path(id)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("cannot remove the delta of object {id}"))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Waits until every object this process wrote is on the disk. Called before any ref, HEAD

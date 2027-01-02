@@ -98,7 +98,25 @@ pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>, share: &[Stri
     for key in &pushed.conflicts {
         eprintln!("warning: the remote already has a different {key}; rename yours to publish it");
     }
+    if pushed.restored > 0 {
+        eprintln!(
+            "sent {} again that a gc on the remote removed during this push",
+            count(pushed.restored, "object")
+        );
+    }
+    print_withdrawn("not sent", &pushed.withdrawn);
     Ok(())
+}
+
+/// Names the runs here that were deleted on the remote, with how to delete them here as well.
+fn print_withdrawn(what: &str, runs: &[String]) {
+    if runs.is_empty() {
+        return;
+    }
+    let runs = clean(&runs.join(" "));
+    eprintln!(
+        "deleted on the remote, {what}: {runs}; `baros runs --delete {runs}` deletes them here too"
+    );
 }
 
 pub fn fetch(repo: &Repo, name: Option<&str>) -> Result<()> {
@@ -119,6 +137,7 @@ pub fn fetch(repo: &Repo, name: Option<&str>) -> Result<()> {
     for (key, why) in &fetched.skipped {
         eprintln!("warning: skipped {key}: {why}");
     }
+    print_withdrawn("still here", &fetched.withdrawn);
     Ok(())
 }
 

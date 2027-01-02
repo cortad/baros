@@ -79,28 +79,48 @@ pub fn encode(chunk: &[u8], base: &Base, base_bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The base a frame was made against and the length of the chunk it decodes to, read from the
+/// start of the frame alone, with the same checks [`Frame::parse`] makes of those fields.
+pub fn header(bytes: &[u8]) -> Result<(Base, usize)> {
+    let mut rest = bytes;
+    fields(&mut rest)
+}
+
+fn fields(rest: &mut &[u8]) -> Result<(Base, usize)> {
+    let bytes = *rest;
+    *rest = bytes
+        .strip_prefix(MAGIC)
+        .context("not a delta: no delta header")?;
+    let kind = match take::<1>(rest)? {
+        [b'b'] => Kind::Blob,
+        [b'l'] => Kind::List,
+        _ => bail!("a delta names a base of unknown kind"),
+    };
+    let id = Id::from_bytes(take(rest)?);
+    let offset = u64::from_le_bytes(take(rest)?);
+    let base_len = u32::from_le_bytes(take(rest)?) as usize;
+    let len = u32::from_le_bytes(take(rest)?) as usize;
+    if len == 0 || len > chunk::MAX_SIZE || base_len == 0 || base_len > len {
+        bail!("a delta gives a chunk of {len} bytes against {base_len} bytes of base");
+    }
+    offset
+        .checked_add(base_len as u64)
+        .context("a delta's base ends past the largest file")?;
+    let base = Base {
+        kind,
+        id,
+        offset,
+        len: base_len,
+    };
+    Ok((base, len))
+}
+
 impl<'a> Frame<'a> {
     /// Reads a frame's header and finds its planes, refusing any field the encoder never
     /// writes. Nothing is decompressed yet.
     pub fn parse(bytes: &'a [u8]) -> Result<Frame<'a>> {
-        let mut rest = bytes
-            .strip_prefix(MAGIC)
-            .context("not a delta: no delta header")?;
-        let kind = match take::<1>(&mut rest)? {
-            [b'b'] => Kind::Blob,
-            [b'l'] => Kind::List,
-            _ => bail!("a delta names a base of unknown kind"),
-        };
-        let id = Id::from_bytes(take(&mut rest)?);
-        let offset = u64::from_le_bytes(take(&mut rest)?);
-        let base_len = u32::from_le_bytes(take(&mut rest)?) as usize;
-        let len = u32::from_le_bytes(take(&mut rest)?) as usize;
-        if len == 0 || len > chunk::MAX_SIZE || base_len == 0 || base_len > len {
-            bail!("a delta gives a chunk of {len} bytes against {base_len} bytes of base");
-        }
-        offset
-            .checked_add(base_len as u64)
-            .context("a delta's base ends past the largest file")?;
+        let mut rest = bytes;
+        let (base, len) = fields(&mut rest)?;
         let mut sizes = [0; PLANES];
         for size in &mut sizes {
             *size = u32::from_le_bytes(take(&mut rest)?) as usize;
@@ -111,16 +131,7 @@ impl<'a> Frame<'a> {
             (*plane, rest) = rest.split_at(size);
         }
         ensure!(rest.is_empty(), "a delta has bytes after its planes");
-        Ok(Frame {
-            base: Base {
-                kind,
-                id,
-                offset,
-                len: base_len,
-            },
-            len,
-            planes,
-        })
+        Ok(Frame { base, len, planes })
     }
 
     /// Decodes the chunk into `out`, given the `base.len` bytes of the base.

@@ -5,30 +5,12 @@ use std::collections::HashSet;
 use anyhow::{Context, Result};
 
 use crate::id::Id;
-use crate::object::{Kind, Run};
+pub(super) use crate::links::Node;
+use crate::links::links;
 use crate::repo::Repo;
 
 /// Enough parallel requests to keep a bucket busy; a local directory does not mind.
 pub(super) const TRANSFERS: usize = 32;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Node {
-    Commit,
-    Tree,
-    List,
-    Chunk,
-    Run,
-}
-
-impl Node {
-    pub(super) fn of(kind: Kind) -> Node {
-        match kind {
-            Kind::Tree => Node::Tree,
-            Kind::List => Node::List,
-            Kind::Blob => Node::Chunk,
-        }
-    }
-}
 
 pub(super) fn object_key(id: &Id) -> String {
     let hex = id.to_string();
@@ -44,41 +26,11 @@ pub(super) fn parse_ref(bytes: &[u8], key: &str) -> Result<Id> {
 
 /// The objects an object points at, with what each is expected to be.
 pub(super) fn children(repo: &Repo, id: &Id, node: Node) -> Result<Vec<(Id, Node)>> {
-    Ok(match node {
-        Node::Commit => {
-            let commit = repo.commit(id)?;
-            std::iter::once((commit.tree, Node::Tree))
-                .chain(commit.parents.into_iter().map(|p| (p, Node::Commit)))
-                .collect()
-        }
-        Node::Tree => repo
-            .tree(id)?
-            .entries
-            .into_iter()
-            .map(|e| (e.content.id, Node::of(e.content.kind)))
-            .collect(),
-        Node::List => repo
-            .list(id)?
-            .chunks
-            .into_iter()
-            .map(|(c, _)| (c, Node::Chunk))
-            .collect(),
-        Node::Run => {
-            let run = Run::decode(&repo.store.read(id)?)?;
-            let mut out = vec![(run.snapshot, Node::Tree)];
-            out.extend(
-                run.version
-                    .into_iter()
-                    .chain(run.output)
-                    .map(|c| (c, Node::Commit)),
-            );
-            if let Some(series) = run.series {
-                out.push((series.id, Node::of(series.kind)));
-            }
-            out
-        }
-        Node::Chunk => Vec::new(),
-    })
+    if node == Node::Chunk {
+        return Ok(Vec::new());
+    }
+    links(&repo.store.read(id)?, node)
+        .with_context(|| format!("{} is not a {}", id.short(), node.name()))
 }
 
 /// Adds to `out` every object reachable from `roots` that is not in `known`, without entering

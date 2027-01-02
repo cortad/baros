@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 use super::graph::{Node, TRANSFERS, children, object_key, parse_ref};
-use super::{Remote, missing_hint, named, open, url};
+use super::{Remote, deleted, missing_hint, named, open, url};
 use crate::history::reachable;
 use crate::id::Id;
 use crate::merge::{Merged, Side, fast_forward, merge_into_head};
@@ -18,6 +18,8 @@ pub struct Fetched {
     /// Branches the remote no longer lists whose tracking refs were in the way of this fetch and
     /// are gone, each with the commit it last named, which nothing here records any more.
     pub dropped: Vec<(String, Id)>,
+    /// Runs here that were deleted on the remote.
+    pub withdrawn: Vec<String>,
     pub runs: usize,
     pub tags: usize,
     pub objects: usize,
@@ -29,12 +31,21 @@ pub struct Fetched {
 /// Brings in the remote's branches, runs and tags with their history: commits, trees, chunk
 /// lists and run records. File contents stay on the remote until a checkout needs them, so a
 /// fetch costs the size of the history, whatever the size of the checkpoints in it. A list the
-/// remote lacks, as it lacks those of a run's uncommitted edits, is left out the same way.
+/// remote lacks, as it lacks those of a run's uncommitted edits, is left out the same way. A run
+/// deleted on the remote is not brought in, and one this repository has is only reported.
 pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
     let name = named(repo, remote_name)?;
     let location = url(repo, &name)?;
     let remote = open(&location, missing_hint(&location))?;
     let keys = remote.list("refs/")?;
+    let gone = deleted::runs(remote.as_ref())?;
+    let mut withdrawn: Vec<String> = repo
+        .refs("refs/runs")?
+        .into_iter()
+        .map(|(full, _)| full.trim_start_matches("refs/runs/").to_owned())
+        .filter(|run| gone.contains(run))
+        .collect();
+    withdrawn.sort();
     let mut branches = Vec::new();
     let mut runs = Vec::new();
     let mut tags = Vec::new();
@@ -46,6 +57,7 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
             branches.push(branch.to_owned());
         } else if let Some(run) = key.strip_prefix("refs/runs/")
             && check_run_id(run).is_ok()
+            && !gone.contains(run)
             && missing_here()?
         {
             runs.push(run.to_owned());
@@ -127,6 +139,7 @@ pub fn fetch(repo: &Repo, remote_name: Option<&str>) -> Result<Fetched> {
         remote: name,
         branches: moved,
         dropped,
+        withdrawn,
         runs: runs.len(),
         tags: tags.len(),
         objects,
@@ -350,6 +363,7 @@ fn undo_clone(dest: &Path, existed: bool) -> std::io::Result<()> {
 
 fn clone_into(url: &str, dest: &Path) -> Result<(Repo, Vec<(String, String)>)> {
     let repo = Repo::init(dest)?;
+    repo.hold_objects()?;
     let mut config = repo.config()?;
     config.set("remote.origin.url", url);
     config.save(&repo)?;
