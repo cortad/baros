@@ -3,6 +3,7 @@
 
 mod add;
 mod checkout;
+mod outputs;
 mod scan;
 mod status;
 
@@ -15,6 +16,7 @@ use anyhow::{Context, Result, bail};
 
 pub use add::add;
 pub use checkout::{Local, checkout};
+pub use outputs::stored;
 pub use status::{Change, changes, status};
 
 use crate::chunk;
@@ -86,37 +88,6 @@ fn store(repo: &Repo, path: &str, before: &Metadata, was: Option<FileRef>) -> Re
         bail!("{path} changed while it was read; add it again once it is written");
     }
     Ok(content)
-}
-
-/// Stores the files under `specs` as they are on disk, tracked or not, without touching the
-/// index: the outputs a run was asked to keep.
-pub fn stored(repo: &Repo, specs: &[Spec]) -> Result<Snapshot> {
-    let index = Index::load(repo)?;
-    let found = scan::scan(repo, &index, specs)?;
-    if found.is_empty() {
-        bail!(
-            "none of the outputs {} exist",
-            crate::output::clean(&specs.join(", "))
-        );
-    }
-    let deltas = deltas(repo)?;
-    let files: Vec<(&String, &Metadata)> = found.iter().collect();
-    let leaves = pool::map(pool::cores(), &files, |&(path, meta)| -> Result<Leaf> {
-        let was = index
-            .entries
-            .get(path)
-            .map(|e| e.leaf.content)
-            .filter(|_| deltas);
-        Ok(Leaf {
-            content: store(repo, path, meta, was)?,
-            exec: is_exec(meta),
-        })
-    });
-    files
-        .iter()
-        .zip(leaves)
-        .map(|(&(path, _), leaf)| Ok((path.clone(), leaf?)))
-        .collect()
 }
 
 /// The tracked files as they are on disk right now, edits included, without touching the index:

@@ -11,11 +11,11 @@ use crate::chunk;
 use crate::history::commit_snapshot;
 use crate::id::Id;
 use crate::object::{FileRef, Outcome, Run, check_metric_name, check_text};
-use crate::output::count;
+use crate::output::{clean, count};
 use crate::redact;
 use crate::repo::{Repo, now_ms};
 use crate::snapshot::{flatten, write_tree};
-use crate::worktree::{self, Spec};
+use crate::worktree::{self, IGNORE_FILE, Spec};
 
 pub const RUN_ENV: &str = "BAROS_RUN";
 pub const METRICS_ENV: &str = "BAROS_METRICS";
@@ -199,7 +199,19 @@ fn keep_outputs(
     message: &str,
 ) -> Result<Id> {
     let mut files = flatten(repo, snapshot)?;
-    files.extend(worktree::stored(repo, outputs)?);
+    let kept = worktree::stored(repo, outputs)?;
+    if !kept.credentials.is_empty() {
+        note(format_args!(
+            "left {} out of the outputs, since the names are those of credentials; name a file with -o to keep it",
+            clean(&kept.credentials.join(", "))
+        ));
+    }
+    if kept.ignoring {
+        note(format_args!(
+            "-o . leaves out what {IGNORE_FILE} ignores; name an ignored path with -o to keep it"
+        ));
+    }
+    files.extend(kept.files);
     let summary = match message.lines().next() {
         Some(first) if !first.is_empty() => format!("Outputs of run {id}: {first}"),
         _ => format!("Outputs of run {id}"),

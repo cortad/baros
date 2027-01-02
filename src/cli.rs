@@ -129,8 +129,10 @@ pub enum Command {
         /// A parameter to record, as key=value
         #[arg(short, long = "param", value_name = "key=value")]
         params: Vec<String>,
-        /// A file or directory the run produces, kept with the run; when none of them exist
-        /// at the end, the run is recorded without outputs and a warning says so
+        /// A file or directory the run produces, kept with the run even when .barosignore
+        /// ignores it (`-o .` follows .barosignore); when none of them exist at the end, the run
+        /// is recorded without outputs and a warning says so. Files named the way credentials
+        /// are (.env, .env.*, private keys, .aws/, .ssh/) are left out unless named themselves
         #[arg(short, long = "output", value_name = "path")]
         outputs: Vec<String>,
         /// The command, after `--`

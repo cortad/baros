@@ -636,7 +636,18 @@ baros run -o checkpoints -- python train.py
 ```
 
 When the command finishes, baros keeps the files present in that
-directory with the run.
+directory with the run, including files `.barosignore` ignores, so
+ignoring `checkpoints/` to keep it out of commits does not lose the
+weights. `-o .` is the exception: it follows `.barosignore`, so it does
+not take every virtual environment and cache in the tree.
+
+A push sends a run's outputs to the remote whole, so files named the
+way credentials usually are stay out of them: `.env` and `.env.*`,
+`.netrc`, `.pgpass`, `.pypirc`, `.npmrc`, private keys (`id_rsa`,
+`id_ed25519`, `*.pem`, `*.key`, `*.p12`, `*.pfx`), anything with
+`credentials` in its name, and whatever is under `.aws/`, `.ssh/` or
+`.gnupg/`. The run names the files it left out. To keep one, name the
+file itself with `-o`.
 
 If the script overwrites an intermediate checkpoint before the run
 ends, baros cannot recover that intermediate version. Give checkpoints
