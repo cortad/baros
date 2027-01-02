@@ -69,15 +69,18 @@ impl Repo {
         Ok(true)
     }
 
-    /// Refuses a new branch or tag whose name cannot sit beside the refs under `prefix`, such
-    /// as `refs/heads`: one it would replace, contain or sit inside, or one it differs from only
-    /// in case.
+    /// Refuses a new branch or tag named `HEAD` or containing `..`, which read as revisions, or
+    /// whose name cannot sit beside the refs under `prefix`, such as `refs/heads`: one it would
+    /// replace, contain or sit inside, or one it differs from only in case.
     pub fn check_new_ref(&self, prefix: &str, name: &str) -> Result<()> {
         let kind = if prefix == "refs/tags" {
             "tag"
         } else {
             "branch"
         };
+        if name == "HEAD" || name.contains("..") {
+            bail!("{name} cannot be a {kind} name: it reads as a revision, so choose another");
+        }
         for (full, _) in self.refs(prefix)? {
             let existing = &full[prefix.len() + 1..];
             if existing == name {

@@ -34,7 +34,7 @@ pub fn branch(repo: &Repo, name: Option<&str>, start: Option<&str>, delete: bool
             if holder.dir == repo.dir {
                 bail!("cannot delete {name}: it is checked out; switch to another branch first");
             }
-            bail!("cannot delete {}", holder.refusal(name));
+            bail!("cannot delete {name}: {}", holder.refusal(name));
         }
         let was = repo
             .read_ref(&full)?

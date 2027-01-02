@@ -78,7 +78,10 @@ fn a_branch_is_checked_out_in_one_working_tree_at_a_time() {
     assert!(taken.contains("trial is checked out in"), "{taken}");
     assert!(!r.root.with_file_name("agent-2").exists());
     let taken = fails(&r.root, &["branch", "-d", "trial"]);
-    assert!(taken.contains("trial is checked out in"), "{taken}");
+    assert!(
+        taken.contains("cannot delete trial: trial is checked out in"),
+        "{taken}"
+    );
 
     ok(&agent, &["switch", "-c", "other"]);
     ok(&r.root, &["switch", "trial"]);
