@@ -258,6 +258,43 @@ fn a_moved_working_tree_records_where_it_is_now() {
     assert!(fails(&r.root, &["switch", "trial"]).contains("trial is checked out in"));
 }
 
+/// Bug hunt #5: `cp -R ../wider ../copy` made a second directory that drove the same HEAD and
+/// index, and each one's commits deleted the other's files.
+#[test]
+fn a_copied_working_tree_is_refused_while_the_original_is_there() {
+    let r = committed();
+    ok(&r.root, &["worktree", "add", "../wider", "-b", "wider"]);
+    let (wider, copy) = (
+        r.root.with_file_name("wider"),
+        r.root.with_file_name("copy"),
+    );
+    let copied = std::process::Command::new("cp")
+        .arg("-R")
+        .arg(&wider)
+        .arg(&copy)
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let refused = fails(&copy, &["status"]);
+    assert!(
+        refused.contains("is a copy of the working tree at"),
+        "{refused}"
+    );
+
+    fs::write(wider.join("m"), "m\n").unwrap();
+    ok(&wider, &["add", "."]);
+    ok(&wider, &["commit", "-m", "frommoved"]);
+    fs::write(copy.join("c"), "c\n").unwrap();
+    assert!(fails(&copy, &["add", "."]).contains("is a copy"));
+    assert!(fails(&copy, &["commit", "-m", "fromcopy"]).contains("is a copy"));
+    assert!(ok(&wider, &["log", "--oneline"]).contains("frommoved"));
+    assert!(ok(&wider, &["status", "-s"]).is_empty());
+
+    fs::remove_dir_all(&wider).unwrap();
+    assert!(ok(&copy, &["status", "-s"]).contains("?? c"));
+    assert!(ok(&r.root, &["worktree", "list"]).contains("copy"));
+}
+
 #[test]
 fn a_working_tree_cannot_go_inside_the_repository() {
     let r = committed();

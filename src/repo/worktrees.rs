@@ -6,13 +6,15 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::{DIR, Head, Repo, read_head};
 use crate::fs::write_atomic_in;
 use crate::lock::Lock;
+use crate::output::clean;
 use crate::store::Store;
 
 const WORKTREES: &str = "worktrees";
@@ -155,7 +157,8 @@ fn create_marker(root: &Path, dir: &Path) -> Result<()> {
 
 /// Opens a working tree made with `baros worktree add`, whose `.baros` is a file naming its own
 /// directory inside the repository it shares. A working tree that was moved records where it
-/// is now, so that the others stop taking it for gone.
+/// is now, so that the others stop taking it for gone. A copy is refused while the original is
+/// still there: both would drive one HEAD and index, and each commit would undo the other's.
 pub(super) fn open(root: &Path, marker: &Path) -> Result<Repo> {
     let dir = read_path(marker)?;
     let common = dir
@@ -171,8 +174,17 @@ pub(super) fn open(root: &Path, marker: &Path) -> Result<Repo> {
             )
         })?
         .to_owned();
-    if read_path(&dir.join("root"))? != root {
+    let recorded = read_path(&dir.join("root"))?;
+    if recorded != root {
         let _lock = Lock::acquire(&common.join("lock"))?;
+        if claims(&recorded, &dir) && !same_dir(&recorded, root) {
+            bail!(
+                "{} is a copy of the working tree at {}, and both would share one HEAD and \
+                 index; make another working tree with `baros worktree add`, or delete one of them",
+                clean(&root.to_string_lossy()),
+                clean(&recorded.to_string_lossy())
+            );
+        }
         write_atomic_in(&dir.join("root"), &line(root), true)?;
     }
     Ok(Repo {
@@ -181,6 +193,20 @@ pub(super) fn open(root: &Path, marker: &Path) -> Result<Repo> {
         dir,
         common,
     })
+}
+
+/// Whether `root` still holds a `.baros` file naming `dir`.
+fn claims(root: &Path, dir: &Path) -> bool {
+    let marker = root.join(DIR);
+    marker.is_file() && read_path(&marker).is_ok_and(|named| named == dir)
+}
+
+/// Whether two paths reach one directory, as a bind mount or a renamed parent can make them.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
+        _ => false,
+    }
 }
 
 fn line(path: &Path) -> Vec<u8> {
