@@ -95,6 +95,12 @@ pub fn push(repo: &Repo, name: Option<&str>, branch: Option<&str>, share: &[Stri
     for line in &pushed.elsewhere {
         eprintln!("{line}");
     }
+    if pushed.replaced > 0 {
+        eprintln!(
+            "warning: replaced {} on the remote whose bytes did not match the name; check who else can write to it",
+            count(pushed.replaced, "object")
+        );
+    }
     for key in &pushed.conflicts {
         eprintln!("warning: the remote already has a different {key}; rename yours to publish it");
     }

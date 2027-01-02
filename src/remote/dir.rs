@@ -1,10 +1,10 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::Remote;
+use super::{Put, Remote};
 use crate::fs::{Pending, files_below, write_atomic_in};
 use crate::lock::Lock;
 use crate::object::MAX_OBJECT;
@@ -46,15 +46,21 @@ impl Remote for Dir {
         Ok(Some(bytes))
     }
 
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool> {
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<Put> {
         let path = self.root.join(key);
-        let existing = fs::metadata(&path).ok().map(|m| m.len());
-        if existing != Some(bytes.len() as u64) {
+        let put = match holds(&path, bytes)
+            .with_context(|| format!("cannot read {key} in {}", self.root.display()))?
+        {
+            Some(true) => Put::Present,
+            Some(false) => Put::Replaced,
+            None => Put::Created,
+        };
+        if put != Put::Present {
             write_atomic_in(&path, bytes, false)
                 .with_context(|| format!("cannot write {key} to {}", self.root.display()))?;
         }
         self.pending.push(path);
-        Ok(existing.is_none())
+        Ok(put)
     }
 
     fn delete(&self, key: &str) -> Result<()> {
@@ -86,4 +92,17 @@ impl Remote for Dir {
             .with_context(|| format!("cannot update {key}"))?;
         Ok(true)
     }
+}
+
+/// Whether the file at `path` holds exactly `bytes`, or `None` when there is no file. Reads no
+/// more than one byte past their length, whatever the file's size.
+fn holds(path: &Path, bytes: &[u8]) -> io::Result<Option<bool>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let mut there = Vec::with_capacity(bytes.len());
+    file.take(bytes.len() as u64 + 1).read_to_end(&mut there)?;
+    Ok(Some(there == bytes))
 }

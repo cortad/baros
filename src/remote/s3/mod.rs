@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use ureq::http::Response;
 use ureq::{Agent, Body};
 
-use super::Remote;
+use super::{Put, Remote};
 use crate::object::MAX_OBJECT;
 use crate::repo::now_ms;
 use config::{Aws, endpoint_host, env, profile_value};
@@ -159,6 +159,31 @@ impl Bucket {
         Ok(Some((bytes, etag)))
     }
 
+    /// Whether `key` holds exactly `bytes`, with the ETag of what it holds, or `None` when it
+    /// is gone. A copy of another length is never read, however large it is.
+    fn compare(&self, key: &str, bytes: &[u8]) -> Result<Option<(bool, String)>> {
+        let mut response = self.send("GET", &self.url(Some(key), &[]), &[], b"")?;
+        if response.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        check(&mut response, &format!("read {key}"))?;
+        let header = |name: &str| {
+            let value = response.headers().get(name)?;
+            value.to_str().ok().map(str::to_owned)
+        };
+        let etag = header("etag").unwrap_or_default();
+        if header("content-length") != Some(bytes.len().to_string()) {
+            return Ok(Some((false, etag)));
+        }
+        let there = response
+            .body_mut()
+            .with_config()
+            .limit(bytes.len() as u64)
+            .read_to_vec()
+            .with_context(|| format!("cannot read {key}"))?;
+        Ok(Some((there == bytes, etag)))
+    }
+
     /// Writes `key` unless it exists. Returns whether this call created it.
     fn put_if_absent(&self, key: &str, bytes: &[u8]) -> Result<bool> {
         self.conditional_put(key, bytes, ("if-none-match", "*"))
@@ -190,8 +215,17 @@ impl Remote for Bucket {
         Ok(self.get_with_etag(key)?.map(|(bytes, _)| bytes))
     }
 
-    fn put(&self, key: &str, bytes: &[u8]) -> Result<bool> {
-        self.put_if_absent(key, bytes)
+    fn put(&self, key: &str, bytes: &[u8]) -> Result<Put> {
+        if self.put_if_absent(key, bytes)? {
+            return Ok(Put::Created);
+        }
+        match self.compare(key, bytes)? {
+            Some((true, _)) => Ok(Put::Present),
+            Some((false, etag)) if self.conditional_put(key, bytes, ("if-match", &etag))? => {
+                Ok(Put::Replaced)
+            }
+            _ => bail!("{key} changed on the remote while this push replaced it; push again"),
+        }
     }
 
     fn delete(&self, key: &str) -> Result<()> {
@@ -314,7 +348,10 @@ fn tags<'a>(xml: &'a str, name: &'a str) -> impl Iterator<Item = String> + 'a {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::Receiver;
+
     use super::*;
+    use keys::test_server::serve;
 
     #[test]
     fn only_aws_endpoints_count_as_aws() {
@@ -345,5 +382,68 @@ mod tests {
             ["p/refs/heads/main", "p/refs/runs/k3x9&"]
         );
         assert_eq!(tags(xml, "IsTruncated").next().as_deref(), Some("false"));
+    }
+
+    /// A path-style bucket `b` at a server that answers with `replies`, one per request.
+    fn bucket(replies: Vec<(u16, String)>) -> (Bucket, Receiver<String>) {
+        let served = serve(replies);
+        let bucket = Bucket {
+            agent: Agent::config_builder()
+                .http_status_as_error(false)
+                .build()
+                .new_agent(),
+            scheme: "http",
+            host: served.url.trim_start_matches("http://").to_owned(),
+            base: "/b".into(),
+            prefix: String::new(),
+            region: "us-east-1".into(),
+            keys: Keys::fixed(),
+        };
+        (bucket, served.requests)
+    }
+
+    fn put_line(request: &str) -> bool {
+        request.starts_with("put /b/objects/ab/cd ")
+    }
+
+    #[test]
+    fn put_replaces_an_object_that_holds_other_bytes() {
+        let replies = vec![
+            (412, String::new()),
+            (200, "forged".into()),
+            (200, String::new()),
+        ];
+        let (bucket, requests) = bucket(replies);
+        assert_eq!(
+            bucket.put("objects/ab/cd", b"honest").unwrap(),
+            Put::Replaced
+        );
+        let requests: Vec<String> = requests.iter().collect();
+        assert!(put_line(&requests[0]) && requests[0].contains("if-none-match: *"));
+        assert!(requests[1].starts_with("get /b/objects/ab/cd "));
+        assert!(put_line(&requests[2]) && requests[2].contains("if-match: "));
+        assert!(requests[2].ends_with("\r\n\r\nhonest"));
+    }
+
+    #[test]
+    fn put_replaces_a_copy_of_another_length() {
+        let longer = "honest, with a tail".to_owned();
+        let replies = vec![(412, String::new()), (200, longer), (200, String::new())];
+        let (bucket, _) = bucket(replies);
+        assert_eq!(
+            bucket.put("objects/ab/cd", b"honest").unwrap(),
+            Put::Replaced
+        );
+    }
+
+    #[test]
+    fn put_leaves_an_object_that_holds_the_same_bytes() {
+        let (there, requests) = bucket(vec![(412, String::new()), (200, "honest".into())]);
+        assert_eq!(there.put("objects/ab/cd", b"honest").unwrap(), Put::Present);
+        assert_eq!(requests.iter().count(), 2);
+
+        let (empty, requests) = bucket(vec![(201, String::new())]);
+        assert_eq!(empty.put("objects/ab/cd", b"honest").unwrap(), Put::Created);
+        assert_eq!(requests.iter().count(), 1);
     }
 }

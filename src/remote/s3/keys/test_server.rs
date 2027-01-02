@@ -6,12 +6,12 @@ use std::net::TcpListener;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-pub(super) struct Served {
-    pub(super) url: String,
-    pub(super) requests: Receiver<String>,
+pub(in crate::remote::s3) struct Served {
+    pub(in crate::remote::s3) url: String,
+    pub(in crate::remote::s3) requests: Receiver<String>,
 }
 
-pub(super) fn serve(replies: Vec<(u16, String)>) -> Served {
+pub(in crate::remote::s3) fn serve(replies: Vec<(u16, String)>) -> Served {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let (sender, requests) = mpsc::channel();

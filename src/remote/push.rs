@@ -18,6 +18,9 @@ use crate::repo::{Head, Repo, check_ref_name, clashes};
 pub struct Pushed {
     pub objects: usize,
     pub bytes: u64,
+    /// Objects the remote held with bytes that did not match their names, which this push
+    /// overwrote. Only someone else writing to the remote leaves those.
+    pub replaced: usize,
     pub moved: Option<(Option<Id>, Id)>,
     pub runs: usize,
     pub tags: usize,
@@ -190,6 +193,7 @@ pub fn push(
     Ok(Pushed {
         objects: send.len(),
         bytes: sent.bytes,
+        replaced: sent.replaced,
         moved,
         runs: runs.len(),
         tags: tags.len(),

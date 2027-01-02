@@ -6,7 +6,7 @@ mod sha1;
 mod sso;
 mod sts;
 #[cfg(test)]
-mod test_server;
+pub(super) mod test_server;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -149,6 +149,17 @@ impl Keys {
             Err(error) => return Err(error.context("the S3 credentials expired")),
         }
         Ok(held.keys.clone())
+    }
+
+    /// Keys that never change, for tests of requests.
+    #[cfg(test)]
+    pub(super) fn fixed() -> Keys {
+        let keys = Credentials::new("AKIDEXAMPLE".into(), "secret".into(), None, None, "test");
+        Keys {
+            source: Source::Process(String::new()),
+            agent: agent(),
+            held: Mutex::new(Held::new(keys.unwrap(), now())),
+        }
     }
 }
 
