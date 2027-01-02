@@ -72,20 +72,38 @@ To install the latest unreleased code from `main`:
 cargo install --locked --git https://github.com/cortad/baros
 ```
 
-### Upgrading to 0.2.2
+### Upgrading to 0.3.0
 
-Upgrade every clone before anyone pushes with 0.2.2.
+Version 0.3.0 changes the repository format.
 
-A fetch or clone with 0.2.1 or earlier fails when the remote holds a
-run pushed by 0.2.2 with an uncommitted edit to a file of 256 KiB or
-more. Version 0.2.2 keeps that file's chunk list off the remote by
-default.
+- Once 0.3.0 has stored a chunk as a delta, baros 0.2.x reports that
+  chunk as missing, and a checkout cannot bring back a version that was
+  never pushed. To go back to 0.2.x, first push every branch you want
+  to keep from 0.3.0: a remote receives every chunk whole. A push does
+  not send runs' uncommitted edits, so 0.2.x cannot read those 0.3.0
+  stored as deltas. Keep 0.3.0 in a repository whose runs' edits you
+  still need; sending them with `--with-edits` publishes them.
+- Remotes keep the 0.2.x format, so clones on 0.2.2 and 0.3.0 can share
+  a remote.
+- To keep a repository readable by 0.2.x, run
+  `baros config core.deltas false` in it before 0.3.0 stores anything
+  there. It stops new deltas and leaves the ones already stored as they
+  are.
+- If a `baros push --with-edits` with 0.2.2 ever failed, for example
+  with "run `baros pull` first", the edits it named may already be on
+  the remote, and the next plain push of that run publishes them.
+  Revoke any credentials they contained.
 
-Earlier versions sent the full contents of uncommitted edits. Those
+From 0.2.1 or earlier, upgrade every clone before anyone pushes with
+0.2.2 or later. A fetch or clone with 0.2.1 or earlier fails when the
+remote holds a run pushed by 0.2.2 or later with an uncommitted edit to
+a file stored in more than one chunk, as a file over 256 KiB can be and
+one over 4 MiB always is. Earlier versions sent the full contents of
+uncommitted edits, and a clone on 0.2.1 or earlier still does. Those
 already pushed remain on the remote. Revoke any credentials they
 contained.
 
-See [What gets shared](#what-gets-shared) and the
+See [Deltas](#deltas), [What gets shared](#what-gets-shared) and the
 [changelog](../CHANGELOG.md).
 
 ## Commands
@@ -854,8 +872,13 @@ Use `remote add` and `remote remove` to change remotes.
 | Bucket | `s3:ListBucket` |
 | Objects | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` |
 
-Push and fetch list keys. Only `baros remote add` deletes an object,
-to remove the one created by its compatibility check.
+Push and fetch list keys. A push that fails after uploading deletes
+the objects it created that no ref it wrote points to, and
+`baros remote add` deletes the one its compatibility check creates.
+Without `s3:DeleteObject`, a failed push leaves what it sent in the
+bucket. In a bucket with versioning, a deleted object stays readable as
+a noncurrent version to anyone with `s3:GetObjectVersion` until a
+lifecycle rule expires it.
 
 #### Regions
 
@@ -1031,7 +1054,7 @@ tag and run it doesn't already have.
 Each run includes its record, the tracked files it ran on and any
 outputs it kept.
 
-| Item | Shared by default in 0.2.2 |
+| Item | Shared by default since 0.2.2 |
 |---|---|
 | Committed files | Yes |
 | Run command, message and parameters | Yes, with the masking rules below |
