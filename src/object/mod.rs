@@ -128,9 +128,14 @@ impl Tree {
 }
 
 /// The most times one chunk may appear in a list. A real file repeats a chunk where it holds one
-/// value over and over, such as zeroed optimizer state, which the chunker cuts at
-/// [`chunk::MAX_SIZE`], so this allows 256 GiB of one value in a file. Past it, a list costs a
-/// remote a few bytes per entry while a checkout writes a whole chunk for each.
+/// value over and over, such as zeroed optimizer state. The chunker cuts a single repeated byte
+/// at [`chunk::MAX_SIZE`], so this allows 256 GiB of it in a file, but a longer repeated pattern
+/// can cut near [`chunk::MIN_SIZE`], which brings the cap down to about 16 GiB. Past it, a list
+/// costs a remote a few bytes per entry while a checkout writes a whole chunk for each.
+///
+/// The cap counts each chunk on its own, so a list of a few distinct chunks, each repeated up to
+/// the cap, still names terabytes. The bound on what a checkout writes is the free space check
+/// in `worktree::checkout`, not this.
 pub const MAX_REPEATS: usize = 1 << 16;
 
 /// The chunks of one file and their lengths, in order.
