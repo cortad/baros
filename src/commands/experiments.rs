@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 
 use crate::compare::{self, all_runs, describe};
+use crate::edits::ran_on_edits;
 use crate::object::{Outcome, Run, check_metric_name, check_run_id};
 use crate::output::{date, dim, duration, green, metrics, red};
 use crate::remote;
@@ -107,9 +108,13 @@ pub fn runs(
         } else {
             red(&describe(run.outcome))
         };
-        let version = run.version.map_or_else(|| "-".to_owned(), |v| v.short());
+        let version = match run.version {
+            Some(v) if ran_on_edits(repo, run)? => format!("{}+", v.short()),
+            Some(v) => v.short(),
+            None => "-".to_owned(),
+        };
         println!(
-            "{}  {}  {:<10}  {}  {:>8}  {}  {}",
+            "{}  {}  {:<11}  {}  {:>8}  {}  {}",
             run.id,
             dim(&date(run.started / 1000)),
             version,

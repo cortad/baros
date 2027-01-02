@@ -376,7 +376,10 @@ a warning.
 ### Comparing runs
 
 `baros runs` lists the latest 20 runs in reverse chronological order,
-with their outcomes, durations and a few metrics.
+with the version each started from, their outcomes, durations and a
+few metrics. A `+` after the version, as in `0eeda61fed+`, marks a run
+that started on uncommitted changes. `baros show <run>` names the
+changed files.
 
 Use `-n` to change the count. Pass a revision to limit the listing
 to runs on that revision.
